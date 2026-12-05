@@ -1,0 +1,25 @@
+version: 1
+diagram:
+  references:
+    - cle: domaine/ventes
+      type: domaine
+      nom: Ventes
+items:
+  Commande:
+    position: { x: 320, y: 40 }
+    description: |
+      **Agrégat racine** du domaine des ventes.
+    reference:
+      cle: raw/classes/Commande
+      type: classe
+      nom: Commande
+  LigneCommande:
+    position: { x: 320, y: 320 }
+  Client:
+    position: { x: 40, y: 40 }
+  Remise:
+    position: { x: 640, y: 40 }
+  RemiseFidelite:
+    position: { x: 640, y: 260 }
+  n-agg:
+    position: { x: 40, y: 320 }

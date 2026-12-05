@@ -1,0 +1,25 @@
+classDiagram
+  direction LR
+  %% commentaire conservé tel quel
+  namespace Catalogue {
+    class Produit {
+      +String libelle
+    }
+    class Categorie
+  }
+  class Panier["Panier d'achat"] {
+    +ajouter(produit, quantite) void
+  }
+  class Cache~K, V~
+  <<service>> Cache
+  Panier : +int nombreArticles
+  Panier : +vider() void
+
+  Categorie "1" o-- "0..*" Produit
+  Panier --> Produit : référence
+  Panier ..> Cache : utilise
+  Inconnue <|-- Mysterieuse
+
+  note "Les lignes non comprises sont conservées :"
+  classDef important fill:#f96
+  click Produit href "https://exemple.org/produit"

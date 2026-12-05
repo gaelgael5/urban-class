@@ -1,0 +1,10 @@
+classDiagram
+  class Commande {
+    +String reference
+    +total() Decimal
+  }
+  class LigneCommande {
+    +int quantite
+  }
+  %% @r-7f3a
+  Commande "1" *-- "1..*" LigneCommande : contient

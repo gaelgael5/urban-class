@@ -1,0 +1,29 @@
+[build-system]
+requires = [ "hatchling" ]
+build-backend = "hatchling.build"
+
+[project]
+name = "urban-class"
+dynamic = [ "version" ]
+description = "Class and entity-relationship diagram editor web component (<urban-class>), served from FastAPI / Starlette"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [ { name = "urban-class contributors" } ]
+keywords = [ "class-diagram", "er-diagram", "mermaid", "editor", "web-component", "fastapi", "starlette" ]
+dependencies = [
+  "starlette>=0.37"
+]
+
+[project.urls]
+Repository = "https://github.com/gaelgael5/urban-class"
+
+[tool.hatch.version]
+path = "urban_class/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = [ "urban_class" ]
+artifacts = [ "urban_class/static/**" ]
+
+[tool.hatch.build.targets.sdist]
+include = [ "urban_class/**", "README.md" ]

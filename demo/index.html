@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>urban-class — démonstration</title>
+  <link rel="stylesheet" href="/static/demo.css">
+  <link rel="stylesheet" href="/api/class/urban-class.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import * as mod from "/api/class/urban-class.js";
+    import { wire } from "/static/demo.js";
+    wire(mod, { fixturesBase: "/static/public/" });
+  </script>
+</body>
+</html>

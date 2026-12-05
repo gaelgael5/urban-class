@@ -1,0 +1,57 @@
+/**
+ * Erreurs du contrat (docs/contrat.yaml, section codes_erreur).
+ *
+ * L'hôte s'appuie sur les codes, jamais sur les textes : les messages
+ * ne font pas partie du contrat.
+ */
+
+/** Événement émis à chaque erreur ou avertissement. */
+export const ERROR_EVENT = 'urban-class-error';
+
+export type UrbanClassErrorCode =
+  /** Mermaid invalide (line renseignée) — le texte est conservé. */
+  | 'PARSE_ERROR'
+  /** Le texte n'est ni un classDiagram ni un erDiagram (ou export
+   * demandé pour un genre non couvert). */
+  | 'UNSUPPORTED_DIAGRAM'
+  /** Id inconnu passé à une méthode. */
+  | 'UNKNOWN_ID'
+  /** Avertissement — entrée d'annexe sans item correspondant. */
+  | 'ORPHAN_ITEM'
+  /** Avertissement — identifiant en double, le second est régénéré. */
+  | 'DUPLICATE_ID'
+  /** Modification demandée alors que readonly. */
+  | 'READONLY'
+  /** Méthode ou champ propre à l'autre genre. */
+  | 'GENRE_MISMATCH'
+  /** PlantUML illisible (line renseignée). */
+  | 'PLANTUML_PARSE_ERROR'
+  /** Avertissement — construction PlantUML ignorée lors d'un import. */
+  | 'PLANTUML_UNSUPPORTED';
+
+/** detail de l'événement `urban-class-error`. */
+export interface ErrorDetail {
+  code: UrbanClassErrorCode;
+  message: string;
+  line?: number;
+  id?: string;
+}
+
+/** Erreur levée par les méthodes, portant le même code stable. */
+export class UrbanClassError extends Error {
+  readonly code: UrbanClassErrorCode;
+  readonly line?: number;
+  readonly id?: string;
+
+  constructor(
+    code: UrbanClassErrorCode,
+    message: string,
+    options: { line?: number; id?: string } = {}
+  ) {
+    super(message);
+    this.name = 'UrbanClassError';
+    this.code = code;
+    this.line = options.line;
+    this.id = options.id;
+  }
+}

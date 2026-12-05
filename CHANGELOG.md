@@ -1,0 +1,138 @@
+# Changelog
+
+Toutes les évolutions notables de ce dépôt, les plus récentes en
+premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
+une rupture du contrat est une version majeure).
+
+## [Unreleased]
+
+### Parseur Python en lecture, parité testée
+(ticket « Parseur Python (`urban_class.parse`) »)
+
+- `urban_class.parse(mermaid, extend=None)` rend le même modèle que
+  `getModel()` côté TypeScript (dicts JSON-compatibles) : genres
+  class et er, orientation canonique des relations, membres analysés,
+  annexe (positions, entrées d'items, entrée du diagramme),
+  `UrbanClassError` typée (`UNSUPPORTED_DIAGRAM`, `PARSE_ERROR` avec
+  la ligne). Lecture seule : le composant TypeScript reste le seul à
+  écrire du Mermaid.
+- Identifiants générés identiques des deux côtés (FNV-1a sur
+  « kind:ligne:contenu », base36 6 caractères, doublons régénérés).
+- Parité prouvée : `scripts/dump-ts-models.mjs` écrit le modèle
+  TypeScript des 27 fixtures partagées, et
+  `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
+  exécute les deux (`URBAN_CLASS_TS_MODELS`).
+
+### Vue source et site de démonstration
+(ticket « Vue source et site de démonstration »)
+
+- L'élément complet : `view="diagram|source"`, vue source dont les
+  frappes s'appliquent après une courte pause (texte invalide signalé
+  dans un bandeau avec le code et la ligne, jamais perdu, le dernier
+  état valide reste servi), zoom par paliers, `fit-width` / `fit-all`
+  recalculés au redimensionnement, barre de zoom, `moveTo` aimanté sur
+  `grid`, `update` / `updateDiagram` / `autoLayout`, annulation
+  (`undo` / `redo`, frappes proches fusionnées en une action),
+  `exportSvg` autonome aux couleurs résolues, événements du contrat
+  (`urban-class-change`, `-error`, `-zoom`, `-history`).
+- `undo` restaure exactement l'état capturé : il ne consigne plus en
+  passant les positions calculées (elles restent en mémoire jusqu'à la
+  prochaine modification).
+- Site de démonstration (`site/`, construit en `dist-site/`, publié
+  par Pages) : exemples classes / jeux de données / héritage /
+  constructions + chargement de fichier, bascule dessin/source, thèmes
+  (défaut, Ossie), onglets Mermaid / Annexe / Modèle mis à jour à
+  chaque `urban-class-change`, téléchargements `.mmd` / `.extend.yaml`
+  / `.svg`, journal des événements.
+
+### Rendu SVG du diagramme entité-relation
+(ticket « Rendu SVG du diagramme entité-relation »)
+
+- Boîte entité : en-tête au nom en gras, table alignée type | nom |
+  clés (type en grisé, clés PK/FK/UK en gras accentué), commentaire
+  d'attribut en infobulle ; une entité sans attribut se dessine en
+  en-tête seul ; une entité de 40 attributs reste lisible, une ligne
+  par attribut.
+- Pattes de corbeau aux deux extrémités : barre (un) ou patte
+  (plusieurs) au plus près de la boîte, barre (un) ou rond (zéro) en
+  second — les quatre cardinalités du contrat ; relation identifiante
+  en trait plein, non identifiante en pointillé ; libellé au milieu.
+- Placement : le côté « un » au-dessus du côté « plusieurs » ; mêmes
+  règles d'annexe et de positions que le genre class (moteur partagé,
+  livré au ticket précédent).
+
+### Rendu SVG du diagramme de classes
+(ticket « Rendu SVG du diagramme de classes »)
+
+- Moteur de dessin maison (pas de Mermaid.js), partagé par les deux
+  genres : mise en page déterministe par couches (l'héritage pointe
+  vers le haut, deux rendus du même texte donnent les mêmes
+  positions), aucun chevauchement de boîtes, routage orthogonal des
+  liens qui contourne les boîtes, notes reliées en pointillé.
+- Les positions de l'annexe sont respectées au pixel ; une boîte
+  placée ne bouge plus quand le diagramme change ; les boîtes sans
+  position sont placées sous les boîtes épinglées, et leurs positions
+  calculées ne sont écrites dans l'annexe qu'à la prochaine
+  modification.
+- Boîte de classe à trois compartiments (annotation «…», nom en gras,
+  attributs, méthodes ; compartiment vide masqué), membres en police à
+  chasse fixe, statique souligné, abstrait en italique.
+- Les 8 types de relation du contrat avec leur marqueur UML (triangle
+  creux, losange plein/creux côté « tout », flèche ouverte, traits
+  pleins ou pointillés), cardinalités près des extrémités, libellé au
+  milieu du lien sur un halo lisible.
+- Thème par variables CSS `--urban-class-*` : le dessin à l'écran
+  référence les variables (changement de thème à chaud), l'export les
+  résout.
+- Chaque élément du SVG porte `data-item-id` ; les lignes non
+  interprétées sont signalées par un repère discret.
+(tickets « Parseur classDiagram » et « Parseur erDiagram »)
+
+- Parseur CST des deux genres : chaque ligne d'origine est conservée
+  (`raw`), la réécriture sans modification rend exactement le texte
+  d'entrée — 16 fixtures `class/` et 11 fixtures `er/` en roundtrip,
+  CRLF, indentation irrégulière et fin de fichier compris.
+- Genre class : `class X` (bloc, libellé `["…"]`, générique `~T~`),
+  membres (visibilités `+ - # ~`, classificateurs `$` statique et
+  `*` abstrait, types de retour), membres en ligne `X : …`,
+  annotations `<<…>>` (dans le bloc ou à part), `namespace`, les 8
+  relations du contrat avec cardinalités et libellé, `note` /
+  `note for`, `direction`, commentaires.
+- Genre er : entités (bloc d'attributs `type nom PK, FK "commentaire"`,
+  alias `e["Libellé"]` et `e[Libellé]`), relations en notation
+  symbolique et textuelle (la forme d'origine est conservée à la
+  réécriture), identifiante `--` / non identifiante `..`.
+- Orientation canonique des relations class : héritage et réalisation
+  de l'enfant vers le parent (triangle côté `to`), association et
+  dépendance de la source vers la cible, composition et agrégation du
+  tout (losange, `from`) vers la partie.
+- Identifiants stables : boîtes par leur nom, membres par
+  `<boîte>#<rang>`, relations et notes par `%% @r-…` / `%% @n-…` —
+  génération déterministe FNV-1a, doublons régénérés (DUPLICATE_ID),
+  écrits à la première modification seulement.
+- Lignes inconnues (`click`, `link`, `style`, `classDef`, `:::`…)
+  conservées telles quelles à leur place.
+- Annexe `.extend.yaml` : positions lues et exposées sur le modèle,
+  entrées orphelines conservées et signalées (ORPHAN_ITEM), clés
+  inconnues de l'hôte conservées (item, diagram, racine), positions
+  calculées écrites à la prochaine modification seulement.
+- Erreurs : PARSE_ERROR (avec ligne, texte jamais perdu),
+  UNSUPPORTED_DIAGRAM (texte vide, flowchart, sequenceDiagram),
+  UNKNOWN_ID.
+
+### Squelette du dépôt (ticket « Squelette du dépôt »)
+
+- Organisation reprise d'`urban-sequence` : composant web React +
+  TypeScript construit par Vite (`dist/urban-class.js` + `.css` +
+  `types/`), paquet Python `urban-class` qui sert ces artefacts par
+  `urban_class.mount(app, "/api/class")`, workflows `ci.yml` /
+  `pages.yml` / `publish.yml`, instance de dev `dev-deploy.sh` +
+  `scripts/deploy-demo.sh` + `demo/docker-compose.dev.yml`.
+- `docs/contrat.yaml` : contrat v1 du composant, recopié tel quel du
+  document de cadrage (docflow urban-class, bloc Documentation).
+- L'élément `<urban-class>` se définit et affiche un texte d'attente ;
+  le rendu arrive avec le ticket « Rendu SVG du diagramme de
+  classes ».
+- Smoke tests : le module construit se charge dans une page vierge
+  sans bundler (`scripts/smoke-package.mjs`), le site de
+  démonstration construit s'affiche (`scripts/smoke-site.mjs`).

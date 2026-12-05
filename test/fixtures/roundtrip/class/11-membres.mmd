@@ -1,0 +1,14 @@
+classDiagram
+  class Compte {
+    +String titulaire
+    -Decimal solde
+    #int version
+    ~String interne
+    +deposer(montant) void
+    -calculer()* Decimal
+    +instance()$ Compte
+    +List~int~ mouvements
+    sansVisibilite
+  }
+  Compte : +fermer() void
+  Compte : -Date ouvertLe

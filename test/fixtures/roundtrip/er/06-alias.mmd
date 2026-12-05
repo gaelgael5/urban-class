@@ -1,0 +1,8 @@
+erDiagram
+  p[Person] {
+    string nom
+  }
+  c["Compte client"] {
+    string id PK
+  }
+  p ||--o{ c : possède

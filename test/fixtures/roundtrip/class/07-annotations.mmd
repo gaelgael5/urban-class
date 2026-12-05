@@ -1,0 +1,8 @@
+classDiagram
+  class Remise {
+    <<interface>>
+    +appliquer(montant) Decimal
+  }
+  class Service
+  <<service>> Service
+  Service ..|> Remise
