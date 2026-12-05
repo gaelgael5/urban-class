@@ -59,6 +59,19 @@ const DEFAULT_UNDO_DEPTH = 100;
 /** Pas d'aimantation par défaut (contrat : proprietes.grid). */
 const DEFAULT_GRID = 8;
 
+/** En deçà de ce déplacement écran (px), un appui-relâché reste un
+ * clic de sélection, pas un glissement (contrat :
+ * comportements.deplacement). */
+const DRAG_THRESHOLD_PX = 3;
+
+/** Direction d'un pas au clavier, par touche flèche. */
+const ARROW_STEPS: Record<string, readonly [number, number]> = {
+  ArrowLeft: [ -1, 0 ],
+  ArrowRight: [ 1, 0 ],
+  ArrowUp: [ 0, -1 ],
+  ArrowDown: [ 0, 1 ]
+};
+
 const STYLE = `
 :host, .urban-class-root {
   display: block;
@@ -324,6 +337,9 @@ interface ViewState {
   toolbox: ToolboxView | null;
   canUndo: boolean;
   canRedo: boolean;
+  /** true : les flèches déplacent la sélection (sinon elles font
+   * défiler). */
+  hasSelection: boolean;
 }
 
 interface ViewProps {
@@ -335,10 +351,11 @@ interface ViewProps {
   onEdit: (id: string | null) => void;
   onInlineCommit: (value: string) => void;
   onInlineCancel: () => void;
-  onConnectDown: (event: React.PointerEvent) => void;
-  onConnectMove: (event: React.PointerEvent) => void;
-  onConnectUp: (event: React.PointerEvent) => void;
-  onConnectCancel: () => void;
+  onCanvasDown: (event: React.PointerEvent) => void;
+  onCanvasMove: (event: React.PointerEvent) => void;
+  onCanvasUp: (event: React.PointerEvent) => void;
+  onCanvasCancel: () => void;
+  onNudge: (dx: number, dy: number, big: boolean) => void;
   onToolsToggle: (id: string) => void;
   onTool: (name: string, id: string) => void;
   onUndo: () => void;
@@ -350,9 +367,9 @@ interface ViewProps {
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
-  onInlineCommit, onInlineCancel, onConnectDown, onConnectMove,
-  onConnectUp, onConnectCancel, onToolsToggle, onTool, onUndo, onRedo,
-  onToolboxAction, onPlace, onDeleteSelection
+  onInlineCommit, onInlineCancel, onCanvasDown, onCanvasMove,
+  onCanvasUp, onCanvasCancel, onNudge, onToolsToggle, onTool, onUndo,
+  onRedo, onToolboxAction, onPlace, onDeleteSelection
 }: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -465,6 +482,13 @@ function View({
             onDeleteSelection();
             return;
           }
+          const step = ARROW_STEPS[event.key];
+          if (step !== undefined && !state.readOnly
+            && state.hasSelection) {
+            event.preventDefault();
+            onNudge(step[0], step[1], event.shiftKey);
+            return;
+          }
           if ((event.ctrlKey || event.metaKey) && !state.readOnly) {
             const key = event.key.toLowerCase();
             if (key === 'z') {
@@ -480,10 +504,10 @@ function View({
             }
           }
         }}
-        onPointerDown={onConnectDown}
-        onPointerMove={onConnectMove}
-        onPointerUp={onConnectUp}
-        onPointerCancel={onConnectCancel}
+        onPointerDown={onCanvasDown}
+        onPointerMove={onCanvasMove}
+        onPointerUp={onCanvasUp}
+        onPointerCancel={onCanvasCancel}
         onClick={(event) => {
           const toggle = (event.target as Element)
             .closest?.('[data-tools-for]');
@@ -663,7 +687,18 @@ export class UrbanClassElement extends HTMLElement {
     /** true : tracé démarré par l'outil « Relation » armé. */
     armed?: boolean;
   } | null = null;
-  /** Le clic qui suit un tracé ne doit pas toucher la sélection. */
+  /** Déplacement en cours (appui sur une boîte puis glissement), en
+   * coordonnées diagramme ; rien n'est écrit avant le relâchement. */
+  #drag: {
+    pointerId: number;
+    ids: string[];
+    start: Position;
+    at: Position;
+    moved: boolean;
+    origin: Map<string, Position>;
+  } | null = null;
+  /** Le clic qui suit un tracé ou un glissement ne doit pas toucher
+   * la sélection. */
   #suppressClick = false;
   /** Outils d'objet injectés par l'hôte (proprietes.itemTools). */
   #itemTools: ItemTool[] = [];
@@ -876,6 +911,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#selection = [];
     this.#inline = null;
     this.#connect = null;
+    this.#drag = null;
     this.#tools = null;
     this.#armed = null;
     this.#hasSource = true;
@@ -1166,6 +1202,20 @@ export class UrbanClassElement extends HTMLElement {
         positions.set(note.id, position);
       }
     }
+    // glissement en cours : les boîtes déplacées suivent le pointeur
+    // (aimantées), leurs relations se retracent — rien n'est écrit
+    const drag = this.#drag;
+    if (drag !== null && drag.moved) {
+      const dx = drag.at.x - drag.start.x;
+      const dy = drag.at.y - drag.start.y;
+      for (const id of drag.ids) {
+        const origin = drag.origin.get(id);
+        if (origin !== undefined) {
+          positions.set(id, this.#snap(
+            { x: origin.x + dx, y: origin.y + dy }));
+        }
+      }
+    }
     const resolved = resolvedPalette(this);
     const { layout, computed } = layoutDiagram(
       model, positions, measure, resolved.fontFamily,
@@ -1216,7 +1266,8 @@ export class UrbanClassElement extends HTMLElement {
         tools: null,
         toolbox: null,
         canUndo: false,
-        canRedo: false
+        canRedo: false,
+        hasSelection: false
       };
     } else if (this.#view === 'source') {
       state = {
@@ -1233,7 +1284,8 @@ export class UrbanClassElement extends HTMLElement {
         tools: null,
         toolbox: null,
         canUndo: false,
-        canRedo: false
+        canRedo: false,
+        hasSelection: false
       };
     } else {
       const layout = this.#layoutNow();
@@ -1260,7 +1312,8 @@ export class UrbanClassElement extends HTMLElement {
           ? { genre: model.genre, armed: this.#armed }
           : null,
         canUndo: this.canUndo,
-        canRedo: this.canRedo
+        canRedo: this.canRedo,
+        hasSelection: this.#selection.length > 0
       };
     }
     this.#root.render(
@@ -1273,10 +1326,11 @@ export class UrbanClassElement extends HTMLElement {
         onEdit={(id) => this.#beginEdit(id)}
         onInlineCommit={(value) => this.#endEdit(value)}
         onInlineCancel={() => this.#endEdit(null)}
-        onConnectDown={(event) => this.#connectDown(event)}
-        onConnectMove={(event) => this.#connectMove(event)}
-        onConnectUp={(event) => this.#connectUp(event)}
-        onConnectCancel={() => this.#connectCancel()}
+        onCanvasDown={(event) => this.#canvasDown(event)}
+        onCanvasMove={(event) => this.#canvasMove(event)}
+        onCanvasUp={(event) => this.#canvasUp(event)}
+        onCanvasCancel={() => this.#canvasCancel()}
+        onNudge={(dx, dy, big) => this.#nudgeSelection(dx, dy, big)}
         onToolsToggle={(id) => this.#toggleTools(id)}
         onTool={(name, id) => this.#runTool(name, id)}
         onUndo={() => this.undo()}
@@ -1532,9 +1586,184 @@ export class UrbanClassElement extends HTMLElement {
     this.#render();
   }
 
+  // -------------------------------------------------------------------
+  // Déplacement au glisser-déposer et au clavier (contrat :
+  // comportements.deplacement)
+  // -------------------------------------------------------------------
+
+  /** Appui sur le dessin : d'abord le tracé de relation (poignée,
+   * Alt ou outil « Relation » armé), sinon le déplacement d'une
+   * boîte. Les deux ne coexistent jamais. */
+  #canvasDown(event: React.PointerEvent): void {
+    this.#connectDown(event);
+    if (this.#connect === null) {
+      this.#dragDown(event);
+    }
+  }
+
+  #canvasMove(event: React.PointerEvent): void {
+    this.#connectMove(event);
+    this.#dragMove(event);
+  }
+
+  #canvasUp(event: React.PointerEvent): void {
+    this.#connectUp(event);
+    this.#dragUp(event);
+  }
+
+  #canvasCancel(): void {
+    this.#connectCancel();
+    this.#dragCancel();
+  }
+
+  /** La boîte ou la note déplaçable derrière un id d'item (un membre
+   * → sa boîte), null sinon (relation, inconnu). */
+  #movableOf(id: string): string | null {
+    const boxId = this.#boxOf(id);
+    if (boxId !== null) {
+      return boxId;
+    }
+    const model = this.#doc?.getModel();
+    return model !== undefined
+      && model.notes.some((note) => note.id === id)
+      ? id
+      : null;
+  }
+
+  /** Appui sur une boîte ou une note (hors poignée et chevron) :
+   * candidate au déplacement. Le glissement ne commence qu'au-delà
+   * d'un petit seuil — en deçà, le relâchement reste un clic de
+   * sélection. Si la boîte appartient à la sélection, tout le bloc
+   * sélectionné se déplacera avec elle. */
+  #dragDown(event: React.PointerEvent): void {
+    if (this.readonly || this.#doc === null
+      || this.#view !== 'diagram' || this.#armed !== null
+      || event.altKey) {
+      return;
+    }
+    const target = event.target as Element;
+    if ((target.closest?.('.uc-tools-toggle') ?? null) !== null) {
+      return;
+    }
+    const hit = target.closest?.('[data-item-id]');
+    const id = hit?.getAttribute('data-item-id') ?? null;
+    const grabbed = id === null ? null : this.#movableOf(id);
+    const at = this.#diagramPoint(event);
+    if (grabbed === null || at === null) {
+      return;
+    }
+    const ids = this.#selection.some(
+      (selected) => this.#movableOf(selected) === grabbed)
+      ? [ ...new Set(this.#selection
+        .map((selected) => this.#movableOf(selected))
+        .filter((movable): movable is string => movable !== null)) ]
+      : [ grabbed ];
+    const origin = new Map<string, Position>();
+    for (const moved of ids) {
+      origin.set(moved, this.#doc.positionOf(moved) ?? { x: 0, y: 0 });
+    }
+    try {
+      (event.currentTarget as Element)
+        .setPointerCapture(event.pointerId);
+    } catch {
+      // pointeur synthétique (tests) : les événements bouillonnent
+    }
+    this.#drag = {
+      pointerId: event.pointerId, ids, start: at, at, moved: false,
+      origin
+    };
+  }
+
+  #dragMove(event: React.PointerEvent): void {
+    const drag = this.#drag;
+    if (drag === null || event.pointerId !== drag.pointerId) {
+      return;
+    }
+    const at = this.#diagramPoint(event);
+    if (at === null) {
+      return;
+    }
+    drag.at = at;
+    if (!drag.moved) {
+      const dx = (at.x - drag.start.x) * this.#zoom;
+      const dy = (at.y - drag.start.y) * this.#zoom;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      drag.moved = true;
+    }
+    this.#render();
+  }
+
+  /** Relâché après glissement : écrit les positions aimantées dans
+   * l'annexe — un seul urban-class-change, une seule annulation pour
+   * tout le bloc. Sous le seuil : le clic de sélection suit son
+   * cours. */
+  #dragUp(event: React.PointerEvent): void {
+    const drag = this.#drag;
+    if (drag === null || event.pointerId !== drag.pointerId) {
+      return;
+    }
+    this.#drag = null;
+    if (!drag.moved) {
+      return;
+    }
+    this.#suppressClick = true;
+    const dx = drag.at.x - drag.start.x;
+    const dy = drag.at.y - drag.start.y;
+    this.#modify(() => {
+      const doc = this.#doc!;
+      for (const id of drag.ids) {
+        const origin = drag.origin.get(id) ?? { x: 0, y: 0 };
+        doc.setPosition(id, this.#snap(
+          { x: origin.x + dx, y: origin.y + dy }));
+      }
+    });
+  }
+
+  /** Échap ou pointeur perdu : chaque boîte revient à sa place,
+   * rien n'est écrit. */
+  #dragCancel(): void {
+    const drag = this.#drag;
+    if (drag === null) {
+      return;
+    }
+    this.#drag = null;
+    if (drag.moved) {
+      this.#suppressClick = true;
+      this.#render();
+    }
+  }
+
+  /** Flèches : déplace les boîtes et notes de la sélection d'un pas
+   * de grille (Maj : 4 pas ; grid 0 : pixel par pixel) — une seule
+   * action annulable par appui. */
+  #nudgeSelection(dx: number, dy: number, big: boolean): void {
+    if (this.readonly || this.#doc === null) {
+      return;
+    }
+    const ids = [ ...new Set(this.#selection
+      .map((id) => this.#movableOf(id))
+      .filter((movable): movable is string => movable !== null)) ];
+    if (ids.length === 0) {
+      return;
+    }
+    const step = (this.grid > 0 ? this.grid : 1) * (big ? 4 : 1);
+    this.#modify(() => {
+      const doc = this.#doc!;
+      for (const id of ids) {
+        const origin = doc.positionOf(id) ?? { x: 0, y: 0 };
+        doc.setPosition(id, {
+          x: origin.x + dx * step,
+          y: origin.y + dy * step
+        });
+      }
+    });
+  }
+
   /** Échap : referme le panneau d'outils, sinon abandonne le tracé
-   * en cours, sinon désarme la boîte à outils, sinon vide la
-   * sélection. */
+   * ou le glissement en cours, sinon désarme la boîte à outils,
+   * sinon vide la sélection. */
   #onEscape(): void {
     if (this.#tools !== null) {
       this.#tools = null;
@@ -1543,6 +1772,10 @@ export class UrbanClassElement extends HTMLElement {
     }
     if (this.#connect !== null) {
       this.#connectCancel();
+      return;
+    }
+    if (this.#drag !== null) {
+      this.#dragCancel();
       return;
     }
     if (this.#armed !== null) {

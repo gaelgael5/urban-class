@@ -6,6 +6,33 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Déplacer une boîte au glisser-déposer ou au clavier
+(ticket « Déplacer une boîte au glisser-déposer ou au clavier » —
+le contrat `comportements.deplacement` prend corps)
+
+- **Glisser-déposer** : appui sur une boîte ou une note (hors
+  poignée de lien) puis glissement — la boîte suit le pointeur,
+  aimantée sur `grid` (8 px par défaut, `0` = au pixel), et ses
+  relations se retracent en direct. Si la boîte appartient à la
+  sélection, tout le bloc sélectionné se déplace d'un seul tenant.
+  Rien n'est écrit avant le relâchement : un seul
+  `urban-class-change`, une seule annulation pour tout le bloc ;
+  Échap pendant le glissement remet tout en place. Un déplacement de
+  quelques pixels sous le seuil reste un clic de sélection. Le
+  Mermaid ne change pas d'un octet : les positions vont dans
+  l'annexe (`items.<id>.position`).
+- **Clavier** : flèches = un pas de grille, Maj + flèches = 4 pas,
+  sur toute la sélection, une action annulable par appui. Sans
+  sélection, les flèches font défiler comme avant ; en lecture
+  seule, pas de déplacement.
+- **Hors de la zone visible** : une boîte déposée au-delà du bord
+  agrandit la zone ; une position négative est acceptée dans
+  l'annexe et ramenée dans le dessin à l'affichage, sans réécrire
+  les autres positions (ajout `comportements.deplacement.hors_zone`
+  au contrat).
+- Démo : glisser une boîte montre l'annexe se mettre à jour dans
+  l'onglet « Annexe ».
+
 ### Boîte à outils intégrée, renommage, touche Suppr
 (fin du ticket « Ajouter et supprimer classes, entités et notes » —
 ajout mineur au contrat)

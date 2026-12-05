@@ -418,6 +418,39 @@ server.listen(0, async () => {
       (await textOf('source-mermaid'))
         .includes('PRODUIT }o--|| ACHETEUR : "vendu à"'));
 
+    // glisser une boîte : elle suit le pointeur, et au relâchement sa
+    // position s'écrit dans l'annexe (onglet Annexe à jour)
+    const annexeBefore = await textOf('source-annexe');
+    const grab = await page.evaluate(() => {
+      const rect = document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="ACHETEUR"] rect');
+      const client = rect.getBoundingClientRect();
+      return {
+        x: client.x + client.width / 2,
+        y: client.y + 12,
+        boxX: Number(rect.getAttribute('x'))
+      };
+    });
+    await page.mouse.move(grab.x, grab.y);
+    await page.mouse.down();
+    await page.mouse.move(grab.x + 80, grab.y + 48, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction((before) => {
+      const rect = document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="ACHETEUR"] rect');
+      return rect !== null && Number(rect.getAttribute('x')) !== before;
+    }, grab.boxX);
+    await page.waitForFunction((before) => {
+      const position = document.getElementById('editeur').getSource()
+        .extend?.items?.ACHETEUR?.position;
+      const annexe = document
+        .getElementById('source-annexe')?.textContent ?? '';
+      return position !== undefined && annexe !== before
+        && annexe.includes('x: ' + position.x);
+    }, annexeBefore);
+    check('glisser une boîte la déplace et écrit sa position dans'
+      + ' l’annexe (onglet à jour)', true);
+
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {
       console.log('   erreurs :', pageErrors.slice(0, 3).join(' // '));

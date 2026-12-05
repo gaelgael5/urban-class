@@ -413,8 +413,11 @@ export function layoutDiagram(
   for (const [ id, box ] of boxes) {
     const position = positions.get(id);
     if (position !== undefined) {
-      box.rect.x = position.x;
-      box.rect.y = position.y;
+      // une position négative reste telle quelle dans l'annexe, mais
+      // la boîte est ramenée dans le dessin (le viewBox part de 0,0)
+      // sans que les autres bougent
+      box.rect.x = Math.max(0, position.x);
+      box.rect.y = Math.max(0, position.y);
       box.pinned = true;
       placed.push(box.rect);
     } else {

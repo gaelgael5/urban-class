@@ -1487,3 +1487,188 @@ describe('boîte à outils intégrée (contrat :'
     expect(element.getSource().mermaid).toBe(MERMAID);
   });
 });
+
+describe('déplacer une boîte (glisser-déposer et clavier, contrat :'
+  + ' comportements.deplacement)', () => {
+  const ready = async (element, source = { mermaid: MERMAID }) => {
+    element.setSource(source);
+    await expect.poll(() => element.shadowRoot
+      .querySelector('[data-item-id]')).not.toBeNull();
+    element.zoomTo(1);
+  };
+
+  const scrollerOf = (element) =>
+    element.shadowRoot.querySelector('.urban-class-scroll');
+
+  const pointer = (type, target, init = {}) => {
+    target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, pointerId: 11, ...init
+    }));
+  };
+
+  const boxAt = (element, id) => {
+    const rect = element.shadowRoot
+      .querySelector(`[data-item-id="${ id }"] rect`);
+    return rect === null
+      ? null
+      : { x: Number(rect.getAttribute('x')),
+        y: Number(rect.getAttribute('y')) };
+  };
+
+  /** Glisse la boîte `id` de (dx, dy) pixels (zoom 1). */
+  const drag = (element, id, dx, dy) => {
+    pointer('pointerdown', element.shadowRoot
+      .querySelector(`[data-item-id="${ id }"]`),
+    { clientX: 100, clientY: 100 });
+    pointer('pointermove', scrollerOf(element),
+      { clientX: 100 + dx, clientY: 100 + dy });
+    pointer('pointerup', scrollerOf(element),
+      { clientX: 100 + dx, clientY: 100 + dy });
+  };
+
+  it('glisser écrit la position aimantée dans l’annexe — un seul'
+    + ' change, Mermaid intact octet pour octet, même place au'
+    + ' rechargement', async () => {
+    const element = mount();
+    await ready(element);
+    // une première modification matérialise ids de relations et
+    // positions (règle du dépôt) : stabiliser avant de comparer
+    element.moveTo('Client', { x: 16, y: 16 });
+    const mermaidBefore = element.getSource().mermaid;
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    drag(element, 'Client', 48, 32);
+    expect(changes).toBe(1);
+    const source = element.getSource();
+    expect(source.mermaid).toBe(mermaidBefore);
+    expect(source.extend.items.Client.position)
+      .toEqual({ x: 64, y: 48 });
+    // rechargé ailleurs : la boîte est à la même place
+    const second = mount();
+    await ready(second, source);
+    await expect.poll(() => boxAt(second, 'Client'))
+      .toEqual({ x: 64, y: 48 });
+  });
+
+  it('quelques pixels sous le seuil : un clic (sélection), pas un'
+    + ' déplacement', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('Client', { x: 16, y: 16 });
+    const before = element.getSource();
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    drag(element, 'Client', 1, 1);
+    expect(changes).toBe(0);
+    expect(element.getSource()).toEqual(before);
+    // le clic qui suit sélectionne normalement
+    element.shadowRoot.querySelector('[data-item-id="Client"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(element.getSelection().map((item) => item.id))
+      .toEqual([ 'Client' ]);
+  });
+
+  it('trois boîtes sélectionnées se déplacent d’un bloc ; une seule'
+    + ' annulation remet les trois', async () => {
+    const element = mount();
+    await ready(element,
+      { mermaid: 'classDiagram\n  class A\n  class B\n  class C\n' });
+    element.moveTo('A', { x: 16, y: 16 });
+    element.moveTo('B', { x: 160, y: 16 });
+    element.moveTo('C', { x: 16, y: 160 });
+    element.select([ 'A', 'B', 'C' ]);
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    drag(element, 'A', 48, 32);
+    expect(changes).toBe(1);
+    const items = element.getSource().extend.items;
+    expect(items.A.position).toEqual({ x: 64, y: 48 });
+    expect(items.B.position).toEqual({ x: 208, y: 48 });
+    expect(items.C.position).toEqual({ x: 64, y: 192 });
+    element.undo();
+    const back = element.getSource().extend.items;
+    expect(back.A.position).toEqual({ x: 16, y: 16 });
+    expect(back.B.position).toEqual({ x: 160, y: 16 });
+    expect(back.C.position).toEqual({ x: 16, y: 160 });
+  });
+
+  it('la boîte suit le pointeur pendant le glissement ; Échap la'
+    + ' remet en place sans rien écrire', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('Client', { x: 16, y: 16 });
+    const before = element.getSource();
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    pointer('pointerdown', element.shadowRoot
+      .querySelector('[data-item-id="Client"]'),
+    { clientX: 100, clientY: 100 });
+    pointer('pointermove', scrollerOf(element),
+      { clientX: 148, clientY: 132 });
+    // la boîte (et ses relations) suivent en direct, rien n'est écrit
+    await expect.poll(() => boxAt(element, 'Client'))
+      .toEqual({ x: 64, y: 48 });
+    expect(element.getSource()).toEqual(before);
+    scrollerOf(element).dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true
+    }));
+    await expect.poll(() => boxAt(element, 'Client'))
+      .toEqual({ x: 16, y: 16 });
+    pointer('pointerup', scrollerOf(element),
+      { clientX: 148, clientY: 132 });
+    expect(changes).toBe(0);
+    expect(element.getSource()).toEqual(before);
+  });
+
+  it('une position négative est gardée dans l’annexe mais ramenée'
+    + ' dans le dessin, sans réécrire les autres', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('Commande', { x: 200, y: 16 });
+    element.moveTo('Client', { x: -64, y: -24 });
+    const items = element.getSource().extend.items;
+    expect(items.Client.position).toEqual({ x: -64, y: -24 });
+    expect(items.Commande.position).toEqual({ x: 200, y: 16 });
+    await expect.poll(() => boxAt(element, 'Client'))
+      .toEqual({ x: 0, y: 0 });
+    expect(boxAt(element, 'Commande')).toEqual({ x: 200, y: 16 });
+  });
+
+  it('grid=0 : le déplacement est au pixel près', async () => {
+    const element = mount();
+    element.grid = 0;
+    await ready(element);
+    element.moveTo('Client', { x: 15, y: 17 });
+    drag(element, 'Client', 5, 7);
+    expect(element.getSource().extend.items.Client.position)
+      .toEqual({ x: 20, y: 24 });
+  });
+
+  it('flèches : un pas de grille (Maj : 4 pas), une annulation par'
+    + ' appui ; readonly inopérant', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('Client', { x: 16, y: 16 });
+    element.select([ 'Client' ]);
+    await expect.poll(() => element.shadowRoot
+      .querySelector('[data-selected]')).not.toBeNull();
+    const key = (init) => scrollerOf(element)
+      .dispatchEvent(new KeyboardEvent('keydown',
+        { bubbles: true, ...init }));
+    key({ key: 'ArrowRight' });
+    expect(element.getSource().extend.items.Client.position)
+      .toEqual({ x: 24, y: 16 });
+    key({ key: 'ArrowDown', shiftKey: true });
+    expect(element.getSource().extend.items.Client.position)
+      .toEqual({ x: 24, y: 48 });
+    element.undo();
+    expect(element.getSource().extend.items.Client.position)
+      .toEqual({ x: 24, y: 16 });
+    element.readonly = true;
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-toolbox')).toBeNull();
+    key({ key: 'ArrowRight' });
+    expect(element.getSource().extend.items.Client.position)
+      .toEqual({ x: 24, y: 16 });
+  });
+});
