@@ -163,6 +163,7 @@ proprietes:
   structure: { type: "component|host", defaut: component, attribut: structure, role: "host : le composant ne modifie lui-même que les positions, la sélection et l'affichage ; toute modification de structure (ajout, retrait, renommage, membres, relations) devient une demande annulable urban-class-request que l'hôte exécute en rechargeant le texte (setSource ou apply)" }
   grid: { type: number, defaut: 8, attribut: grid, role: "pas d'aimantation des positions en px (0 = pas d'aimantation)" }
   icons: { type: "object { nom: svg }", defaut: "{}", role: "comme urban-sequence ; une boîte les reçoit par l'annexe (items.<id>.icon)" }
+  itemTools: { type: "[{ name, label, svg }]", defaut: "[]", role: "outils d'objet injectés par l'hôte : un chevron au coin haut-droit d'une boîte survolée ou sélectionnée déplie ces icônes SVG vers le bas, à droite de l'objet (libellé au survol) ; un clic émet urban-class-tool et referme ; liste vide ou readonly = pas de chevron ; jamais dans l'export" }
   zoom: { type: "number | fit-width | fit-all", defaut: fit-all }
   undoDepth: { type: int, defaut: 100, attribut: undo-depth }
   canUndo: { type: boolean, lecture_seule: true }
@@ -205,6 +206,7 @@ evenements:
   urban-class-request:
     detail: { action: "insertBox|insertMember|insertRelation|insertNote|update|remove", args: object }
     moment: en structure=host, à la place de la modification de structure
+  urban-class-tool: { detail: { tool: string, id: string }, moment: "l'utilisateur a cliqué un outil d'objet (itemTools) sur la boîte id — l'action appartient à l'hôte, le composant ne fait rien d'autre" }
   urban-class-resolved: { detail: { failed: "[id]" }, moment: "toutes les boîtes marquées contenu: reference d'un chargement sont réglées (résolues ou en échec) ; failed liste celles en échec" }
   urban-class-error:   { detail: { code: string, message: string, line: "int, facultatif", id: "string, facultatif" } }
   urban-class-zoom:    { detail: { zoom: number, mode: "fixed | fit-width | fit-all" } }
@@ -232,6 +234,7 @@ codes_erreur:
 # ---------------------------------------------------------------------------
 comportements:
   repris_d_urban_sequence: sélection (clic au plus près, curseur main, Ctrl/Maj, lasso, Échap), fenêtre de propriétés et délégué textEditor, double-clic d'édition sur place, zoom, annulation, lecture seule, références et marqueur de lien
+  annulation: "undo()/redo() ; sur le dessin : Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit, et la barre porte les boutons annuler/rétablir (inactifs en readonly)"
   contenu_reference:
     marquage: "items.<id>.contenu: reference dans l'annexe — la boîte tire ses membres (class) ou attributs (er) de l'objet pointé par items.<id>.reference, au lieu du Mermaid"
     resolution: au chargement et à chaque changement du marquage, sans bloquer — le dessin s'affiche tout de suite (boîtes marquées en en-tête seul) et se complète à l'arrivée des réponses ; les réponses d'un chargement périmé sont ignorées

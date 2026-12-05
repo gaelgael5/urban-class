@@ -509,7 +509,10 @@ const PAGE = `
         (<code>contenu: reference</code> dans l'annexe), le délégué
         <code>schemaResolver</code> fournit le contenu à la volée —
         « Recharger » le re-résout. Mode <strong>photo</strong> : les
-        champs sont copiés par <code>insertMember</code>.</p>
+        champs sont copiés par <code>insertMember</code>. Survolez une
+        boîte : le chevron au coin haut-droit déplie les outils
+        injectés (<code>itemTools</code>) — ici « Supprimer du
+        diagramme » (<kbd>Ctrl+Z</kbd> ou ↶ annule).</p>
     </aside>
     <section class="cadre colonne" id="colonne-editeur">
       <div class="titre" id="titre-composant">Composant &lt;urban-class&gt;</div>
@@ -774,6 +777,32 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   // le contenu résolu n'est pas une modification du document : il
   // faut rafraîchir l'onglet Modèle quand il arrive
   editor.addEventListener('urban-class-resolved', refreshPanels);
+
+  // outils d'objet injectés (proprietes.itemTools) : le chevron au
+  // coin haut-droit d'une boîte déplie ces icônes SVG — la démo n'en
+  // pose qu'une (Supprimer), Ossie injectera les siennes
+  editor.itemTools = [ {
+    name: 'supprimer',
+    label: 'Supprimer du diagramme',
+    svg: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"'
+      + ' stroke-width="1.5" stroke-linecap="round"'
+      + ' stroke-linejoin="round">'
+      + '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.7 8.5h4.6l.7-8.5"/>'
+      + '<path d="M6.8 7v4M9.2 7v4"/></svg>'
+  } ];
+  editor.addEventListener('urban-class-tool', (event) => {
+    const { tool, id } = event.detail;
+    if (tool !== 'supprimer') {
+      return;
+    }
+    try {
+      editor.remove([ id ]);
+      say(`« ${ id } » supprimé du diagramme (urban-class-tool) — `
+        + 'Ctrl+Z ou ↶ pour annuler');
+    } catch (error) {
+      say(`${ error.code ?? 'erreur' } : ${ error.message }`, true);
+    }
+  });
 
   document.getElementById('recharger').addEventListener('click', () => {
     try {

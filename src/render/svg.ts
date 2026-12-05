@@ -176,6 +176,23 @@ function renderHandle(pen: Pen, box: BoxLayout): void {
     + ` stroke-width="1.5"/>`);
 }
 
+/** Chevron des outils d'objet (proprietes.itemTools), au coin
+ * haut-droit — dessin vivant seulement, jamais dans l'export. */
+function renderToolsToggle(pen: Pen, box: BoxLayout): void {
+  const { palette, parts } = pen;
+  const { x, y, width } = box.rect;
+  const cx = x + width;
+  parts.push(`<g class="uc-tools-toggle"`
+    + ` data-tools-for="${ escapeXml(box.id) }">`
+    + `<circle cx="${ cx }" cy="${ y }" r="6"`
+    + ` fill="${ palette.surface }" stroke="${ palette.accent }"`
+    + ` stroke-width="1.5"/>`
+    + `<path d="M ${ cx - 1.5 } ${ y - 2.5 } L ${ cx + 1.5 } ${ y }`
+    + ` L ${ cx - 1.5 } ${ y + 2.5 }" fill="none"`
+    + ` stroke="${ palette.accent }" stroke-width="1.5"`
+    + ` stroke-linecap="round" stroke-linejoin="round"/></g>`);
+}
+
 function renderNoteBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
@@ -438,7 +455,8 @@ export function renderDiagram(
   palette: Palette,
   unknownCount = 0,
   selected: ReadonlySet<string> = new Set(),
-  handles = false
+  handles = false,
+  tools = false
 ): string {
   const pen: Pen = { palette, parts: [], selected };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
@@ -460,8 +478,17 @@ export function renderDiagram(
       renderNoteBox(pen, box);
       continue;
     }
-    if (handles) {
-      renderHandle(pen, box);
+    if (handles || tools) {
+      // montrées par CSS au survol de la boîte qui précède, ou quand
+      // elle est sélectionnée (sélecteur frère adjacent)
+      pen.parts.push('<g class="uc-affordances">');
+      if (handles) {
+        renderHandle(pen, box);
+      }
+      if (tools) {
+        renderToolsToggle(pen, box);
+      }
+      pen.parts.push('</g>');
     }
   }
   if (unknownCount > 0) {

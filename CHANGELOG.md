@@ -6,6 +6,29 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Outils d'objet injectés, annuler/rétablir au dessin
+(ajout mineur au contrat)
+
+- Nouvelle propriété `itemTools` (`[{ name, label, svg }]`, défaut
+  `[]`) : l'hôte injecte des outils d'objet. Un chevron apparaît au
+  coin haut-droit d'une boîte survolée ou sélectionnée et déplie un
+  petit panneau vers le bas, à droite de l'objet : une icône SVG par
+  outil, libellé au survol. Un clic referme le panneau et émet le
+  nouvel événement `urban-class-tool` `{ tool, id }` — l'action
+  appartient à l'hôte, le composant ne touche à rien. Liste vide ou
+  `readonly` : pas de chevron ; jamais dans l'export SVG. La démo
+  injecte un outil « Supprimer du diagramme » qui appelle
+  `remove([id])` (la boîte part avec ses relations, annulable).
+- Annuler/rétablir utilisables sur le dessin : `Ctrl+Z` annule,
+  `Ctrl+Maj+Z` ou `Ctrl+Y` rétablit, et la barre porte les boutons
+  ↶/↷ (inactifs à vide ou en `readonly`). Consigné au contrat
+  (`comportements.annulation`).
+- Rattachement d'une liste de références au diagramme
+  (`updateDiagram({ extend: { references } })`, annexe
+  `diagram.references`) : désormais couvert par des tests navigateur
+  et une étape smoke via la grille du site (« + Rattacher un
+  objet ») — le comportement existait déjà.
+
 ### Boîtes par référence : le contenu se résout au chargement
 (epic « Objets référencés » — ajout mineur au contrat ; décision de
 Gael : « le contenu des références ne doit pas être sur le disque »)

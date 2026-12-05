@@ -7,12 +7,14 @@ import {
   HISTORY_EVENT,
   RESOLVED_EVENT,
   SELECT_EVENT,
+  TOOL_EVENT,
   ZOOM_EVENT,
   type ClassExtend,
   type ClassModel,
   type ClassRelationType,
   type ClassSource,
   type Item,
+  type ItemTool,
   type Position,
   type SchemaResolverDelegate,
   type ZoomMode
@@ -112,6 +114,11 @@ const STYLE = `
   cursor: pointer;
 }
 .urban-class-bar button:hover { border-color: var(--uc-accent); }
+.urban-class-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  border-color: var(--uc-border);
+}
 .urban-class-zoom-level {
   font-size: 12px;
   color: var(--uc-muted);
@@ -146,14 +153,49 @@ const STYLE = `
 }
 .urban-class-diagram { line-height: 0; }
 .urban-class-diagram [data-item-id] { cursor: pointer; }
+.urban-class-diagram .uc-affordances { opacity: 0; }
 .urban-class-diagram .uc-handle {
-  opacity: 0;
   cursor: crosshair;
   touch-action: none;
 }
-.urban-class-diagram g[data-item-id]:hover + .uc-handle,
-.urban-class-diagram g[data-selected] + .uc-handle,
-.urban-class-diagram .uc-handle:hover { opacity: 1; }
+.urban-class-diagram .uc-tools-toggle { cursor: pointer; }
+.urban-class-diagram g[data-item-id]:hover + .uc-affordances,
+.urban-class-diagram g[data-selected] + .uc-affordances,
+.urban-class-diagram .uc-affordances:hover { opacity: 1; }
+.urban-class-tools {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--uc-border);
+  border-radius: 4px;
+  background: var(--uc-surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+.urban-class-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  color: var(--uc-text);
+  cursor: pointer;
+}
+.urban-class-tools button:hover {
+  border-color: var(--uc-accent);
+  color: var(--uc-accent);
+}
+.urban-class-tools button svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
 .urban-class-connect-overlay {
   position: absolute;
   left: 0;
@@ -219,6 +261,15 @@ interface ConnectView {
   y2: number;
 }
 
+/** Panneau des outils d'objet (itemTools) déplié par le chevron,
+ * aux coordonnées écran, à droite de la boîte. */
+interface ToolsPanelView {
+  id: string;
+  x: number;
+  y: number;
+  tools: ItemTool[];
+}
+
 interface ViewState {
   kind: 'waiting' | 'diagram' | 'source';
   svg: string;
@@ -230,6 +281,9 @@ interface ViewState {
   readOnly: boolean;
   inline: InlineEditView | null;
   connect: ConnectView | null;
+  tools: ToolsPanelView | null;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 interface ViewProps {
@@ -245,12 +299,16 @@ interface ViewProps {
   onConnectMove: (event: React.PointerEvent) => void;
   onConnectUp: (event: React.PointerEvent) => void;
   onConnectCancel: () => void;
+  onToolsToggle: (id: string) => void;
+  onTool: (name: string, id: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
 }
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
   onInlineCommit, onInlineCancel, onConnectDown, onConnectMove,
-  onConnectUp, onConnectCancel
+  onConnectUp, onConnectCancel, onToolsToggle, onTool, onUndo, onRedo
 }: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -288,9 +346,16 @@ function View({
       </div>
     );
   }
+  const tools = state.tools;
   return (
     <div className="urban-class-root">
       <div className="urban-class-bar">
+        <button type="button" title="Annuler (Ctrl+Z)"
+          disabled={!state.canUndo || state.readOnly}
+          onClick={onUndo}>↶</button>
+        <button type="button" title="Rétablir (Ctrl+Maj+Z)"
+          disabled={!state.canRedo || state.readOnly}
+          onClick={onRedo}>↷</button>
         <button type="button" title="Zoom arrière"
           onClick={() => onZoom('out')}>−</button>
         <span className="urban-class-zoom-level">
@@ -320,6 +385,21 @@ function View({
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             onEscape();
+            return;
+          }
+          if ((event.ctrlKey || event.metaKey) && !state.readOnly) {
+            const key = event.key.toLowerCase();
+            if (key === 'z') {
+              event.preventDefault();
+              if (event.shiftKey) {
+                onRedo();
+              } else {
+                onUndo();
+              }
+            } else if (key === 'y') {
+              event.preventDefault();
+              onRedo();
+            }
           }
         }}
         onPointerDown={onConnectDown}
@@ -327,6 +407,12 @@ function View({
         onPointerUp={onConnectUp}
         onPointerCancel={onConnectCancel}
         onClick={(event) => {
+          const toggle = (event.target as Element)
+            .closest?.('[data-tools-for]');
+          if (toggle !== null && toggle !== undefined) {
+            onToolsToggle(toggle.getAttribute('data-tools-for') ?? '');
+            return;
+          }
           const hit = (event.target as Element)
             .closest?.('[data-item-id]');
           onPick(hit?.getAttribute('data-item-id') ?? null,
@@ -372,6 +458,27 @@ function View({
             }}
             onBlur={(event) => onInlineCommit(event.target.value)}
           />
+        )}
+        {tools !== null && (
+          <div
+            className="urban-class-tools"
+            style={{ left: tools.x, top: tools.y }}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {tools.tools.map((tool) => (
+              <button
+                key={tool.name}
+                type="button"
+                title={tool.label}
+                aria-label={tool.label}
+                onClick={() => onTool(tool.name, tools.id)}
+                // l'icône SVG vient de l'hôte (propriété itemTools)
+                dangerouslySetInnerHTML={{ __html: tool.svg }}
+              />
+            ))}
+          </div>
         )}
         {state.connect !== null && (
           <svg
@@ -460,6 +567,10 @@ export class UrbanClassElement extends HTMLElement {
   } | null = null;
   /** Le clic qui suit un tracé ne doit pas toucher la sélection. */
   #suppressClick = false;
+  /** Outils d'objet injectés par l'hôte (proprietes.itemTools). */
+  #itemTools: ItemTool[] = [];
+  /** Panneau d'outils ouvert : id de la boîte, ou null (fermé). */
+  #tools: { id: string } | null = null;
   /** Délégué de résolution des boîtes `contenu: reference`. */
   #schemaResolver: SchemaResolverDelegate | null = null;
   /** Contenu résolu, par id de boîte (jamais écrit sur le disque). */
@@ -597,6 +708,30 @@ export class UrbanClassElement extends HTMLElement {
     this.#syncReferences({ force: true });
   }
 
+  /** Outils d'objet injectés par l'hôte (contrat :
+   * proprietes.itemTools) : un chevron au coin haut-droit d'une boîte
+   * survolée ou sélectionnée les déplie — un clic émet
+   * urban-class-tool, l'action appartient à l'hôte. */
+  get itemTools(): ItemTool[] {
+    return [ ...this.#itemTools ];
+  }
+
+  set itemTools(value: ItemTool[]) {
+    this.#itemTools = Array.isArray(value)
+      ? value
+        .filter((tool) => typeof tool?.name === 'string'
+          && typeof tool.label === 'string'
+          && typeof tool.svg === 'string')
+        .map((tool) => ({
+          name: tool.name, label: tool.label, svg: tool.svg
+        }))
+      : [];
+    if (this.#itemTools.length === 0) {
+      this.#tools = null;
+    }
+    this.#render();
+  }
+
   get canUndo(): boolean {
     return this.#undoStack.length > 0;
   }
@@ -640,6 +775,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#selection = [];
     this.#inline = null;
     this.#connect = null;
+    this.#tools = null;
     this.#hasSource = true;
     this.#text = source.mermaid;
 
@@ -974,7 +1110,10 @@ export class UrbanClassElement extends HTMLElement {
         sourceError: null,
         readOnly: this.readonly,
         inline: null,
-        connect: null
+        connect: null,
+        tools: null,
+        canUndo: false,
+        canRedo: false
       };
     } else if (this.#view === 'source') {
       state = {
@@ -987,7 +1126,10 @@ export class UrbanClassElement extends HTMLElement {
         sourceError: this.#sourceError,
         readOnly: this.readonly,
         inline: null,
-        connect: null
+        connect: null,
+        tools: null,
+        canUndo: false,
+        canRedo: false
       };
     } else {
       const layout = this.#layoutNow();
@@ -997,7 +1139,8 @@ export class UrbanClassElement extends HTMLElement {
         svg: layout !== null && model !== null
           ? renderDiagram(model, layout, livePalette(),
             this.#unknownCount(), new Set(this.#selection),
-            !this.readonly)
+            !this.readonly,
+            !this.readonly && this.#itemTools.length > 0)
           : '',
         svgWidth: layout?.width ?? 0,
         svgHeight: layout?.height ?? 0,
@@ -1006,7 +1149,10 @@ export class UrbanClassElement extends HTMLElement {
         sourceError: this.#sourceError,
         readOnly: this.readonly,
         inline: this.#inlineView(layout, model),
-        connect: this.#connectView()
+        connect: this.#connectView(),
+        tools: this.#toolsView(layout),
+        canUndo: this.canUndo,
+        canRedo: this.canRedo
       };
     }
     this.#root.render(
@@ -1023,6 +1169,10 @@ export class UrbanClassElement extends HTMLElement {
         onConnectMove={(event) => this.#connectMove(event)}
         onConnectUp={(event) => this.#connectUp(event)}
         onConnectCancel={() => this.#connectCancel()}
+        onToolsToggle={(id) => this.#toggleTools(id)}
+        onTool={(name, id) => this.#runTool(name, id)}
+        onUndo={() => this.undo()}
+        onRedo={() => this.redo()}
       />
     );
   }
@@ -1247,8 +1397,14 @@ export class UrbanClassElement extends HTMLElement {
     this.#render();
   }
 
-  /** Échap : abandonne le tracé en cours, sinon vide la sélection. */
+  /** Échap : referme le panneau d'outils, sinon abandonne le tracé
+   * en cours, sinon vide la sélection. */
   #onEscape(): void {
+    if (this.#tools !== null) {
+      this.#tools = null;
+      this.#render();
+      return;
+    }
     if (this.#connect !== null) {
       this.#connectCancel();
       return;
@@ -1314,6 +1470,55 @@ export class UrbanClassElement extends HTMLElement {
       y1: connect.start.y * zoom,
       x2: connect.at.x * zoom,
       y2: connect.at.y * zoom
+    };
+  }
+
+  // -------------------------------------------------------------------
+  // Outils d'objet (proprietes.itemTools)
+  // -------------------------------------------------------------------
+
+  /** Clic sur le chevron : déplie le panneau d'outils de la boîte,
+   * ou le replie s'il y est déjà. */
+  #toggleTools(id: string): void {
+    if (this.readonly || this.#itemTools.length === 0) {
+      return;
+    }
+    this.#tools = this.#tools?.id === id ? null : { id };
+    this.#render();
+  }
+
+  /** Clic sur un outil : referme le panneau puis émet
+   * urban-class-tool — l'action appartient à l'hôte, le composant ne
+   * fait rien d'autre. */
+  #runTool(name: string, id: string): void {
+    this.#tools = null;
+    this.#render();
+    this.dispatchEvent(new CustomEvent(TOOL_EVENT, {
+      detail: { tool: name, id },
+      bubbles: true,
+      composed: true
+    }));
+  }
+
+  /** Le panneau d'outils ouvert, aux coordonnées écran (zoom), à
+   * droite de la boîte ; null si fermé ou boîte disparue. */
+  #toolsView(layout: Layout | null): ToolsPanelView | null {
+    const open = this.#tools;
+    if (open === null || layout === null || this.readonly
+      || this.#itemTools.length === 0) {
+      return null;
+    }
+    const target = layout.boxes.get(open.id);
+    if (target === undefined) {
+      this.#tools = null;
+      return null;
+    }
+    const zoom = this.#zoom;
+    return {
+      id: open.id,
+      x: (target.rect.x + target.rect.width + 8) * zoom,
+      y: target.rect.y * zoom,
+      tools: this.#itemTools
     };
   }
 
@@ -1748,6 +1953,11 @@ export class UrbanClassElement extends HTMLElement {
     if (this.#suppressClick) {
       this.#suppressClick = false;
       return;
+    }
+    if (this.#tools !== null) {
+      // un clic hors du panneau d'outils le referme
+      this.#tools = null;
+      this.#render();
     }
     if (id === null) {
       this.#clearSelection();

@@ -976,3 +976,247 @@ describe('boîtes par référence (contrat : contenu_reference,'
     expect(calls).toBe(2);
   });
 });
+
+describe('outils d’objet (contrat : proprietes.itemTools,'
+  + ' evenements.urban-class-tool)', () => {
+  const TOOLS = [
+    {
+      name: 'supprimer',
+      label: 'Supprimer du diagramme',
+      svg: '<svg viewBox="0 0 16 16"><path d="M2 2 L14 14"/></svg>'
+    },
+    {
+      name: 'ouvrir',
+      label: 'Ouvrir chez l’hôte',
+      svg: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+    }
+  ];
+
+  const ready = async (element) => {
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot
+      .querySelector('[data-item-id="Client"]')).not.toBeNull();
+  };
+
+  const toggleOf = (element, id) => element.shadowRoot
+    .querySelector(`[data-tools-for="${ id }"]`);
+
+  const click = (target) => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  };
+
+  it('sans itemTools pas de chevron ; posés, chaque boîte porte le'
+    + ' sien, dans le groupe d’affordances de la poignée', async () => {
+    const element = mount();
+    await ready(element);
+    expect(toggleOf(element, 'Client')).toBeNull();
+    element.itemTools = TOOLS;
+    await expect.poll(() => toggleOf(element, 'Client')).not.toBeNull();
+    expect(toggleOf(element, 'Commande')).not.toBeNull();
+    expect(toggleOf(element, 'Client')
+      .closest('.uc-affordances')
+      .querySelector('.uc-handle')).not.toBeNull();
+  });
+
+  it('readonly : pas de chevron', async () => {
+    const element = mount();
+    element.readonly = true;
+    element.itemTools = TOOLS;
+    await ready(element);
+    expect(toggleOf(element, 'Client')).toBeNull();
+  });
+
+  it('le chevron déplie le panneau à droite de la boîte (icônes de'
+    + ' l’hôte, libellé en title), le re-clic le replie', async () => {
+    const element = mount();
+    element.itemTools = TOOLS;
+    await ready(element);
+    click(toggleOf(element, 'Client'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).not.toBeNull();
+    const buttons = element.shadowRoot
+      .querySelectorAll('.urban-class-tools button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].title).toBe('Supprimer du diagramme');
+    expect(buttons[0].querySelector('path')).not.toBeNull();
+    expect(buttons[1].title).toBe('Ouvrir chez l’hôte');
+    click(toggleOf(element, 'Client'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).toBeNull();
+  });
+
+  it('un clic sur un outil émet urban-class-tool { tool, id },'
+    + ' referme le panneau et ne touche pas au document', async () => {
+    const element = mount();
+    element.itemTools = TOOLS;
+    await ready(element);
+    const before = element.getSource().mermaid;
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    let detail = null;
+    element.addEventListener('urban-class-tool', (event) => {
+      detail = event.detail;
+    });
+    click(toggleOf(element, 'Commande'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools button')).not.toBeNull();
+    click(element.shadowRoot
+      .querySelector('.urban-class-tools button'));
+    expect(detail).toEqual({ tool: 'supprimer', id: 'Commande' });
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).toBeNull();
+    expect(element.getSource().mermaid).toBe(before);
+    expect(changes).toBe(0);
+  });
+
+  it('Échap referme le panneau sans toucher à la sélection ; un clic'
+    + ' ailleurs le referme aussi', async () => {
+    const element = mount();
+    element.itemTools = TOOLS;
+    await ready(element);
+    element.select([ 'Client' ]);
+    click(toggleOf(element, 'Client'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).not.toBeNull();
+    const scroller = element.shadowRoot
+      .querySelector('.urban-class-scroll');
+    scroller.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true
+    }));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).toBeNull();
+    expect(element.getSelection()).toHaveLength(1);
+    click(toggleOf(element, 'Client'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).not.toBeNull();
+    click(element.shadowRoot.querySelector('[data-item-id="Commande"]'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-tools')).toBeNull();
+  });
+
+  it('l’export reste vierge : ni chevron ni affordances dans'
+    + ' exportSvg', async () => {
+    const element = mount();
+    element.itemTools = TOOLS;
+    await ready(element);
+    const svg = await element.exportSvg();
+    expect(svg).not.toContain('uc-tools-toggle');
+    expect(svg).not.toContain('uc-affordances');
+    expect(svg).not.toContain('uc-handle');
+  });
+});
+
+describe('annuler/rétablir sur le dessin (contrat :'
+  + ' comportements.annulation)', () => {
+  const ready = async (element) => {
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot
+      .querySelector('[data-item-id="Client"]')).not.toBeNull();
+  };
+
+  const key = (element, init) => {
+    element.shadowRoot.querySelector('.urban-class-scroll')
+      .dispatchEvent(new KeyboardEvent('keydown', {
+        bubbles: true, ...init
+      }));
+  };
+
+  const undoButton = (element) => element.shadowRoot
+    .querySelector('button[title^="Annuler"]');
+  const redoButton = (element) => element.shadowRoot
+    .querySelector('button[title^="Rétablir"]');
+
+  it('Ctrl+Z annule, Ctrl+Maj+Z rétablit, Ctrl+Y rétablit'
+    + ' aussi', async () => {
+    const element = mount();
+    await ready(element);
+    element.update('Client', { label: 'Clientèle' });
+    expect(element.getSource().mermaid).toContain('Clientèle');
+    key(element, { key: 'z', ctrlKey: true });
+    expect(element.getSource().mermaid).not.toContain('Clientèle');
+    key(element, { key: 'Z', ctrlKey: true, shiftKey: true });
+    expect(element.getSource().mermaid).toContain('Clientèle');
+    key(element, { key: 'z', ctrlKey: true });
+    expect(element.getSource().mermaid).not.toContain('Clientèle');
+    key(element, { key: 'y', ctrlKey: true });
+    expect(element.getSource().mermaid).toContain('Clientèle');
+  });
+
+  it('la barre porte annuler/rétablir : inactifs à vide, actifs'
+    + ' après un change, le clic agit', async () => {
+    const element = mount();
+    await ready(element);
+    expect(undoButton(element).disabled).toBe(true);
+    expect(redoButton(element).disabled).toBe(true);
+    element.update('Client', { label: 'Clientèle' });
+    await expect.poll(() => undoButton(element).disabled).toBe(false);
+    undoButton(element).click();
+    expect(element.getSource().mermaid).not.toContain('Clientèle');
+    await expect.poll(() => redoButton(element).disabled).toBe(false);
+    redoButton(element).click();
+    expect(element.getSource().mermaid).toContain('Clientèle');
+  });
+
+  it('readonly : boutons inactifs et Ctrl+Z inopérant', async () => {
+    const element = mount();
+    await ready(element);
+    element.update('Client', { label: 'Clientèle' });
+    // attendre le re-render intermédiaire (bouton actif), sinon le
+    // poll suivant passerait sur l'état initial, déjà inactif
+    await expect.poll(() => undoButton(element).disabled).toBe(false);
+    element.readonly = true;
+    await expect.poll(() => undoButton(element).disabled).toBe(true);
+    key(element, { key: 'z', ctrlKey: true });
+    expect(element.getSource().mermaid).toContain('Clientèle');
+  });
+});
+
+describe('références du diagramme (contrat : updateDiagram,'
+  + ' annexe diagram.references)', () => {
+  const REFERENCES = [
+    { cle: 'client', type: 'dataset', nom: 'Client' },
+    { cle: 'commande', type: 'dataset' }
+  ];
+
+  it('updateDiagram rattache la liste : modèle, annexe écrite,'
+    + ' un change, annulable', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    element.updateDiagram({ extend: { references: REFERENCES } });
+    expect(changes).toBe(1);
+    expect(element.getModel().extend.references).toEqual(REFERENCES);
+    expect(element.getSource().extend.diagram.references)
+      .toEqual(REFERENCES);
+    element.undo();
+    expect(element.getSource().extend.diagram).toBeUndefined();
+    expect(element.getModel().extend.references).toBeUndefined();
+  });
+
+  it('references: null détache la liste', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    element.updateDiagram({ extend: { references: REFERENCES } });
+    element.updateDiagram({ extend: { references: null } });
+    expect(element.getSource().extend.diagram).toBeUndefined();
+  });
+
+  it('une annexe chargée avec diagram.references est relue puis'
+    + ' réécrite telle quelle', async () => {
+    const element = mount();
+    element.setSource({
+      mermaid: MERMAID,
+      extend: {
+        version: 1,
+        diagram: { references: REFERENCES },
+        items: {}
+      }
+    });
+    expect(element.getModel().extend.references).toEqual(REFERENCES);
+    const source = element.getSource();
+    expect(source.extend.diagram.references).toEqual(REFERENCES);
+    element.setSource(source);
+    expect(element.getModel().extend.references).toEqual(REFERENCES);
+  });
+});

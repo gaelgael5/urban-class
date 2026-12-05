@@ -278,6 +278,69 @@ server.listen(0, async () => {
       true);
     await page.keyboard.press('Escape');
 
+    // outils d'objet : le chevron de FACTURE déplie le panneau, son
+    // outil Supprimer (démo) retire la boîte et ses relations
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-tools-for="FACTURE"]') !== null);
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-tools-for="FACTURE"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-tools'
+          + ' button[title="Supprimer du diagramme"]') !== null);
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-tools'
+          + ' button[title="Supprimer du diagramme"]').click();
+    });
+    await page.waitForFunction(() =>
+      !(document.getElementById('source-mermaid')?.textContent ?? 'x')
+        .includes('FACTURE'));
+    check('le chevron d’outils supprime FACTURE (urban-class-tool →'
+      + ' remove), relations comprises',
+      (await textOf('messages')).includes('supprimé du diagramme'));
+
+    // le bouton Annuler de la barre restaure la boîte supprimée
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('button[title^="Annuler"]').click();
+    });
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('FACTURE ||--o{ ADRESSE'));
+    check('le bouton Annuler de la barre restaure FACTURE et sa'
+      + ' relation', true);
+
+    // références du diagramme : la grille « Diagramme » rattache une
+    // liste d'objets de l'hôte (annexe diagram.references)
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-scroll')
+        .dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape', bubbles: true
+        }));
+    });
+    await page.waitForSelector('.grille-ajouter');
+    await page.click('.grille-ajouter');
+    await page.fill('.grille-reference input[aria-label="Clé de l’objet"]',
+      'DOM-COMMANDE');
+    await page.fill('.grille-reference input[aria-label="Type de l’objet"]',
+      'domaine');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() =>
+      (document.getElementById('source-annexe')?.textContent ?? '')
+        .includes('DOM-COMMANDE'));
+    const annexeRefs = await textOf('source-annexe');
+    check('« + Rattacher un objet » écrit diagram.references dans'
+      + ' l’annexe (updateDiagram)',
+      annexeRefs.includes('references')
+      && annexeRefs.includes('DOM-COMMANDE')
+      && annexeRefs.includes('domaine'));
+
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {
       console.log('   erreurs :', pageErrors.slice(0, 3).join(' // '));
