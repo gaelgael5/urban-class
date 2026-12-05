@@ -162,6 +162,20 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
   parts.push('</g>');
 }
 
+/** Poignée de tracé d'une relation, au bord droit de l'en-tête —
+ * dessin vivant seulement (montrée par CSS au survol ou à la
+ * sélection), jamais dans l'export (standaloneSvg ne la demande
+ * pas). */
+function renderHandle(pen: Pen, box: BoxLayout): void {
+  const { palette, parts } = pen;
+  const { x, y, width } = box.rect;
+  parts.push(`<circle class="uc-handle"`
+    + ` data-connect-from="${ escapeXml(box.id) }"`
+    + ` cx="${ x + width }" cy="${ y + box.headerHeight / 2 }" r="6"`
+    + ` fill="${ palette.surface }" stroke="${ palette.accent }"`
+    + ` stroke-width="1.5"/>`);
+}
+
 function renderNoteBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
@@ -423,7 +437,8 @@ export function renderDiagram(
   layout: Layout,
   palette: Palette,
   unknownCount = 0,
-  selected: ReadonlySet<string> = new Set()
+  selected: ReadonlySet<string> = new Set(),
+  handles = false
 ): string {
   const pen: Pen = { palette, parts: [], selected };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
@@ -443,6 +458,10 @@ export function renderDiagram(
       renderEntityBox(pen, box);
     } else {
       renderNoteBox(pen, box);
+      continue;
+    }
+    if (handles) {
+      renderHandle(pen, box);
     }
   }
   if (unknownCount > 0) {

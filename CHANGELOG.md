@@ -6,6 +6,27 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Tracer une relation d'une boîte à une autre
+(ticket « Tracer une relation », événement du contrat
+`urban-class-connect`)
+
+- Chaque boîte (survolée ou sélectionnée) montre une poignée à
+  droite de son en-tête : la tirer (ou Alt+appui n'importe où sur la
+  boîte) dessine une flèche provisoire ; relâchée sur une boîte —
+  elle-même comprise — le composant émet `urban-class-connect`
+  `{ from, to, genre, apply }`, annulable. Sans `preventDefault`, la
+  relation par défaut est insérée puis sélectionnée : genre class,
+  association `From --> To` ; genre er, la boîte de départ est le
+  côté « plusieurs » (`FROM }o--|| TO`), comme les relationships
+  d'Ossie. Un seul `urban-class-change`, annulable d'un coup.
+  Relâché dans le vide ou Échap : rien. `readonly` : pas de poignée,
+  tracé inerte. La poignée n'apparaît jamais dans `exportSvg()`.
+- Après `preventDefault`, `apply(relation)` insère le choix de
+  l'hôte (`insertRelation`) et sélectionne la relation. Le site de
+  démonstration montre le geste : une petite fenêtre demande type,
+  cardinalités et libellé avant d'appeler `apply` — chez Ossie, ce
+  rôle revient au formulaire de relationship.
+
 ### insertRelation par clef d'objet
 (epic « Objets référencés » — ajout mineur au contrat)
 

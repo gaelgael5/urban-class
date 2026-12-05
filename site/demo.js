@@ -530,7 +530,12 @@ const PAGE = `
         <p class="aide">Les positions des boîtes vivent dans l'annexe
           <code>.extend.yaml</code>, jamais dans le Mermaid : une boîte
           sans position est placée automatiquement, une boîte placée ne
-          bouge plus. L'onglet Annexe montre les positions s'y écrire.</p>
+          bouge plus. L'onglet Annexe montre les positions s'y écrire.
+          Survolez une boîte et tirez sa poignée (ou Alt+appui) vers
+          une autre : la démo annule
+          <code>urban-class-connect</code> et ouvre une petite fenêtre
+          (type, cardinalités) avant d'appeler
+          <code>apply(relation)</code>.</p>
         <div id="messages" class="messages" aria-live="polite"></div>
       </div>
       <urban-class id="editeur"></urban-class>
@@ -572,7 +577,37 @@ const PAGE = `
       </div>
     </aside>
   </main>
+  <dialog id="relation-dialogue" class="relation-dialogue">
+    <form method="dialog">
+      <div class="titre" id="relation-titre"></div>
+      <div id="relation-champs" class="grille-lignes"></div>
+      <div class="actions relation-actions">
+        <button value="ok" id="relation-ok">Insérer</button>
+        <button value="annuler" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
 `;
+
+/** Types de relation du genre class (popup de démo). */
+const CLASS_TYPES = [
+  [ 'association', 'association (-->)' ],
+  [ 'inheritance', 'héritage (--|>)' ],
+  [ 'realization', 'réalisation (..|>)' ],
+  [ 'composition', 'composition (*--)' ],
+  [ 'aggregation', 'agrégation (o--)' ],
+  [ 'dependency', 'dépendance (..>)' ],
+  [ 'link', 'lien (--)' ],
+  [ 'link-dashed', 'lien pointillé (..)' ]
+];
+
+/** Cardinalités du genre er (popup de démo). */
+const ER_CARDS = [
+  [ 'zero-or-more', 'plusieurs (0..n)' ],
+  [ 'one-or-more', 'au moins un (1..n)' ],
+  [ 'exactly-one', 'exactement un (1)' ],
+  [ 'zero-or-one', 'au plus un (0..1)' ]
+];
 
 /** Thème « Ossie » : valeurs des tokens d'Ossie-studio, posées sur
  * l'élément par les variables --urban-class-* du contrat. */
@@ -620,6 +655,99 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       // pas encore de document chargé
     }
   };
+
+  // Tracer un lien d'une boîte à une autre : la démo annule
+  // l'événement et demande type / cardinalités / libellé dans une
+  // petite fenêtre avant d'appeler apply — chez Ossie, c'est le
+  // formulaire de relationship qui joue ce rôle (preventDefault,
+  // choix des colonnes, puis écriture du domaine).
+  const relationDialog = document.getElementById('relation-dialogue');
+  const openRelationDialog = ({ from, to, genre, apply }) => {
+    document.getElementById('relation-titre').textContent =
+      `Relation ${ from } → ${ to }`;
+    const champs = document.getElementById('relation-champs');
+    champs.replaceChildren();
+    const field = (labelText, control, id) => {
+      const label = document.createElement('label');
+      label.textContent = labelText;
+      label.htmlFor = id;
+      control.id = id;
+      champs.append(label, control);
+      return control;
+    };
+    const choice = (options, value) => {
+      const control = document.createElement('select');
+      for (const [ key, text ] of options) {
+        const option = document.createElement('option');
+        option.value = key;
+        option.textContent = text;
+        control.append(option);
+      }
+      control.value = value;
+      return control;
+    };
+    const text = () => {
+      const control = document.createElement('input');
+      control.type = 'text';
+      return control;
+    };
+    const asLabel = (value) =>
+      value.trim() === '' ? undefined : value.trim();
+    let read;
+    if (genre === 'class') {
+      const type = field('Type',
+        choice(CLASS_TYPES, 'association'), 'relation-type');
+      const libelle = field('Libellé', text(), 'relation-libelle');
+      const cardFrom = field(`Cardinalité ${ from }`, text(),
+        'relation-card-from');
+      const cardTo = field(`Cardinalité ${ to }`, text(),
+        'relation-card-to');
+      read = () => ({
+        type: type.value,
+        label: asLabel(libelle.value),
+        cardinality: {
+          from: asLabel(cardFrom.value) ?? null,
+          to: asLabel(cardTo.value) ?? null
+        }
+      });
+    } else {
+      // la boîte de départ est le côté « plusieurs » (contrat)
+      const cardFrom = field(`Côté ${ from }`,
+        choice(ER_CARDS, 'zero-or-more'), 'relation-card-from');
+      const cardTo = field(`Côté ${ to }`,
+        choice(ER_CARDS, 'exactly-one'), 'relation-card-to');
+      const libelle = field('Libellé', text(), 'relation-libelle');
+      const identifying = document.createElement('input');
+      identifying.type = 'checkbox';
+      identifying.checked = true;
+      field('Identifiante', identifying, 'relation-identifiante');
+      read = () => ({
+        cardinality: { from: cardFrom.value, to: cardTo.value },
+        label: asLabel(libelle.value),
+        identifying: identifying.checked
+      });
+    }
+    relationDialog.onclose = () => {
+      relationDialog.onclose = null;
+      if (relationDialog.returnValue !== 'ok') {
+        say('tracé abandonné : rien n’est inséré');
+        return;
+      }
+      try {
+        apply(read());
+        say(`relation insérée : ${ from } → ${ to }`
+          + ' (urban-class-connect → apply)');
+      } catch (error) {
+        say(`${ error.code ?? 'erreur' } : ${ error.message }`, true);
+      }
+    };
+    relationDialog.returnValue = '';
+    relationDialog.showModal();
+  };
+  editor.addEventListener('urban-class-connect', (event) => {
+    event.preventDefault();
+    openRelationDialog(event.detail);
+  });
 
   editor.addEventListener('urban-class-change', refreshPanels);
   editor.addEventListener('urban-class-error', (event) => {

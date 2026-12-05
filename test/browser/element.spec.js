@@ -632,3 +632,154 @@ describe('sélection au clic', () => {
       .toContain('data-selected');
   });
 });
+
+describe('tracé de relation (contrat : urban-class-connect,'
+  + ' annulable)', () => {
+  const ready = async (element, source) => {
+    element.setSource(source);
+    await expect.poll(() =>
+      element.shadowRoot.querySelector('.uc-handle')).not.toBeNull();
+  };
+
+  const scrollerOf = (element) =>
+    element.shadowRoot.querySelector('.urban-class-scroll');
+
+  const pointer = (type, target, init = {}) => {
+    target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, pointerId: 7, ...init
+    }));
+  };
+
+  const handleOf = (element, id) => element.shadowRoot
+    .querySelector(`.uc-handle[data-connect-from="${ id }"]`);
+
+  /** Tire un lien de la poignée de `fromId` jusqu'à la boîte `toId`. */
+  const trace = (element, fromId, toId) => {
+    const handle = handleOf(element, fromId);
+    expect(handle).not.toBeNull();
+    pointer('pointerdown', handle);
+    pointer('pointermove', scrollerOf(element),
+      { clientX: 50, clientY: 50 });
+    pointer('pointerup', element.shadowRoot
+      .querySelector(`[data-item-id="${ toId }"]`));
+  };
+
+  it('tirer de la poignée vers une boîte insère l’association par'
+    + ' défaut : un seul change, relation sélectionnée,'
+    + ' annulable d’un coup', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    trace(element, 'Commande', 'Client');
+    const mermaid = element.getSource().mermaid;
+    expect(mermaid).toContain('  Commande --> Client\n');
+    expect(mermaid).toMatch(/%% @r-/);
+    expect(changes).toBe(1);
+    const selected = element.getSelection();
+    expect(selected).toHaveLength(1);
+    expect(selected[0].kind).toBe('relation');
+    element.undo();
+    expect(element.getSource().mermaid).toBe(MERMAID);
+  });
+
+  it('genre er : la boîte de départ est le côté « plusieurs »'
+    + ' (COMMANDE }o--|| CLIENT)', async () => {
+    const element = mount();
+    await ready(element, {
+      mermaid: 'erDiagram\n  CLIENT {\n    string id PK\n  }\n'
+        + '  COMMANDE {\n    string id PK\n  }\n'
+    });
+    trace(element, 'COMMANDE', 'CLIENT');
+    expect(element.getSource().mermaid)
+      .toContain('  COMMANDE }o--|| CLIENT');
+  });
+
+  it('annulable : preventDefault n’insère rien, apply(relation)'
+    + ' insère le choix de l’hôte', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    let detail = null;
+    element.addEventListener('urban-class-connect', (event) => {
+      event.preventDefault();
+      detail = event.detail;
+    });
+    trace(element, 'Commande', 'Client');
+    expect(detail).not.toBeNull();
+    expect(detail.from).toBe('Commande');
+    expect(detail.to).toBe('Client');
+    expect(detail.genre).toBe('class');
+    expect(element.getModel().relations).toHaveLength(1);
+    detail.apply({ type: 'composition', label: 'contient' });
+    expect(element.getSource().mermaid)
+      .toContain('  Commande *-- Client : contient');
+    expect(element.getSelection()[0].kind).toBe('relation');
+  });
+
+  it('réflexif : une boîte vers elle-même', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    trace(element, 'Client', 'Client');
+    expect(element.getSource().mermaid)
+      .toContain('  Client --> Client\n');
+  });
+
+  it('Alt+appui sur une boîte démarre aussi le tracé', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    pointer('pointerdown',
+      element.shadowRoot.querySelector('[data-item-id="Client"]'),
+      { altKey: true });
+    pointer('pointerup',
+      element.shadowRoot.querySelector('[data-item-id="Commande"]'));
+    expect(element.getSource().mermaid)
+      .toContain('  Client --> Commande\n');
+  });
+
+  it('relâché dans le vide ou Échap : rien, la sélection ne bouge'
+    + ' pas', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    element.select([ 'Client' ]);
+    const avant = element.getSource().mermaid;
+    let connects = 0;
+    element.addEventListener('urban-class-connect', () => connects++);
+    // relâché dans le vide
+    pointer('pointerdown', handleOf(element, 'Client'));
+    pointer('pointermove', scrollerOf(element),
+      { clientX: 30, clientY: 30 });
+    pointer('pointerup', scrollerOf(element),
+      { clientX: -200, clientY: -200 });
+    // Échap pendant un tracé : le pointerup qui suit est inerte
+    pointer('pointerdown', handleOf(element, 'Client'));
+    scrollerOf(element).dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'Escape', bubbles: true }));
+    pointer('pointerup', element.shadowRoot
+      .querySelector('[data-item-id="Commande"]'));
+    expect(connects).toBe(0);
+    expect(element.getSource().mermaid).toBe(avant);
+    expect(element.getSelection().map((item) => item.id))
+      .toEqual([ 'Client' ]);
+  });
+
+  it('readonly : pas de poignée, Alt+appui inerte', async () => {
+    const element = mount();
+    element.setAttribute('readonly', '');
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+    expect(element.shadowRoot.querySelector('.uc-handle')).toBeNull();
+    pointer('pointerdown',
+      element.shadowRoot.querySelector('[data-item-id="Client"]'),
+      { altKey: true });
+    pointer('pointerup',
+      element.shadowRoot.querySelector('[data-item-id="Commande"]'));
+    expect(element.getModel().relations).toHaveLength(1);
+  });
+
+  it('l’export SVG ne contient jamais la poignée', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    expect(await element.exportSvg()).not.toContain('uc-handle');
+  });
+});

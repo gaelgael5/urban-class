@@ -333,6 +333,28 @@ button.actif {
   font-size: 13px;
 }
 
+/* Popup de démo du tracé de relation (urban-class-connect) */
+.relation-dialogue {
+  border: 1px solid var(--bord);
+  border-radius: 4px;
+  padding: 14px;
+  min-width: 320px;
+  color: var(--texte);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.relation-dialogue::backdrop {
+  background: rgba(19, 35, 46, 0.25);
+}
+
+.relation-dialogue .titre { margin-bottom: 10px; }
+
+.relation-actions {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+
 .grille-erreur {
   margin-top: 8px;
   color: var(--erreur);

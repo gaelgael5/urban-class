@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import {
   CHANGE_EVENT,
+  CONNECT_EVENT,
   HISTORY_EVENT,
   SELECT_EVENT,
   ZOOM_EVENT,
@@ -140,6 +141,22 @@ const STYLE = `
 }
 .urban-class-diagram { line-height: 0; }
 .urban-class-diagram [data-item-id] { cursor: pointer; }
+.urban-class-diagram .uc-handle {
+  opacity: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.urban-class-diagram g[data-item-id]:hover + .uc-handle,
+.urban-class-diagram g[data-selected] + .uc-handle,
+.urban-class-diagram .uc-handle:hover { opacity: 1; }
+.urban-class-connect-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
 .urban-class-diagram g[data-selected] > rect {
   stroke: var(--uc-accent);
   stroke-width: 2;
@@ -188,6 +205,15 @@ interface InlineEditView {
   bold: boolean;
 }
 
+/** Flèche provisoire d'un tracé de relation en cours, en
+ * coordonnées écran (zoom appliqué). */
+interface ConnectView {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 interface ViewState {
   kind: 'waiting' | 'diagram' | 'source';
   svg: string;
@@ -198,6 +224,7 @@ interface ViewState {
   sourceError: SourceError | null;
   readOnly: boolean;
   inline: InlineEditView | null;
+  connect: ConnectView | null;
 }
 
 interface ViewProps {
@@ -209,11 +236,16 @@ interface ViewProps {
   onEdit: (id: string | null) => void;
   onInlineCommit: (value: string) => void;
   onInlineCancel: () => void;
+  onConnectDown: (event: React.PointerEvent) => void;
+  onConnectMove: (event: React.PointerEvent) => void;
+  onConnectUp: (event: React.PointerEvent) => void;
+  onConnectCancel: () => void;
 }
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
-  onInlineCommit, onInlineCancel
+  onInlineCommit, onInlineCancel, onConnectDown, onConnectMove,
+  onConnectUp, onConnectCancel
 }: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -285,6 +317,10 @@ function View({
             onEscape();
           }
         }}
+        onPointerDown={onConnectDown}
+        onPointerMove={onConnectMove}
+        onPointerUp={onConnectUp}
+        onPointerCancel={onConnectCancel}
         onClick={(event) => {
           const hit = (event.target as Element)
             .closest?.('[data-item-id]');
@@ -331,6 +367,28 @@ function View({
             }}
             onBlur={(event) => onInlineCommit(event.target.value)}
           />
+        )}
+        {state.connect !== null && (
+          <svg
+            className="urban-class-connect-overlay"
+            width={state.svgWidth * state.zoom}
+            height={state.svgHeight * state.zoom}
+          >
+            <defs>
+              <marker id="uc-connect-arrow" viewBox="0 0 10 10"
+                refX="9" refY="5" markerWidth="7" markerHeight="7"
+                orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z"
+                  fill="var(--uc-accent)" />
+              </marker>
+            </defs>
+            <line
+              x1={state.connect.x1} y1={state.connect.y1}
+              x2={state.connect.x2} y2={state.connect.y2}
+              stroke="var(--uc-accent)" strokeWidth={1.5}
+              strokeDasharray="5 3"
+              markerEnd="url(#uc-connect-arrow)" />
+          </svg>
         )}
         <div
           className="urban-class-diagram"
@@ -386,6 +444,17 @@ export class UrbanClassElement extends HTMLElement {
   /** Édition sur place en cours (double-clic) : id de la boîte dont
    * on édite le libellé, ou de la note dont on édite le texte. */
   #inline: { id: string } | null = null;
+  /** Tracé de relation en cours (poignée ou Alt+appui), en
+   * coordonnées diagramme (indépendantes du zoom). */
+  #connect: {
+    from: string;
+    pointerId: number;
+    start: Position;
+    at: Position;
+    moved: boolean;
+  } | null = null;
+  /** Le clic qui suit un tracé ne doit pas toucher la sélection. */
+  #suppressClick = false;
   #undoStack: ClassSource[] = [];
   #redoStack: ClassSource[] = [];
   #snapshot: ClassSource | null = null;
@@ -544,6 +613,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#emittedOrphans = new Set();
     this.#selection = [];
     this.#inline = null;
+    this.#connect = null;
     this.#hasSource = true;
     this.#text = source.mermaid;
 
@@ -691,7 +761,8 @@ export class UrbanClassElement extends HTMLElement {
         sourceText: '',
         sourceError: null,
         readOnly: this.readonly,
-        inline: null
+        inline: null,
+        connect: null
       };
     } else if (this.#view === 'source') {
       state = {
@@ -703,7 +774,8 @@ export class UrbanClassElement extends HTMLElement {
         sourceText: this.#pendingText ?? this.#currentText(),
         sourceError: this.#sourceError,
         readOnly: this.readonly,
-        inline: null
+        inline: null,
+        connect: null
       };
     } else {
       const layout = this.#layoutNow();
@@ -712,7 +784,8 @@ export class UrbanClassElement extends HTMLElement {
         kind: 'diagram',
         svg: layout !== null && model !== null
           ? renderDiagram(model, layout, livePalette(),
-            this.#unknownCount(), new Set(this.#selection))
+            this.#unknownCount(), new Set(this.#selection),
+            !this.readonly)
           : '',
         svgWidth: layout?.width ?? 0,
         svgHeight: layout?.height ?? 0,
@@ -720,7 +793,8 @@ export class UrbanClassElement extends HTMLElement {
         sourceText: '',
         sourceError: this.#sourceError,
         readOnly: this.readonly,
-        inline: this.#inlineView(layout, model)
+        inline: this.#inlineView(layout, model),
+        connect: this.#connectView()
       };
     }
     this.#root.render(
@@ -729,10 +803,14 @@ export class UrbanClassElement extends HTMLElement {
         onSourceInput={(text) => this.#onSourceInput(text)}
         onZoom={(action) => this.#onZoomAction(action)}
         onPick={(id, additive) => this.#pick(id, additive)}
-        onEscape={() => this.#clearSelection()}
+        onEscape={() => this.#onEscape()}
         onEdit={(id) => this.#beginEdit(id)}
         onInlineCommit={(value) => this.#endEdit(value)}
         onInlineCancel={() => this.#endEdit(null)}
+        onConnectDown={(event) => this.#connectDown(event)}
+        onConnectMove={(event) => this.#connectMove(event)}
+        onConnectUp={(event) => this.#connectUp(event)}
+        onConnectCancel={() => this.#connectCancel()}
       />
     );
   }
@@ -837,6 +915,194 @@ export class UrbanClassElement extends HTMLElement {
         });
       }
     }
+  }
+
+  // -------------------------------------------------------------------
+  // Tracé de relation (contrat : urban-class-connect, annulable)
+  // -------------------------------------------------------------------
+
+  /** Coordonnées diagramme (indépendantes du zoom) d'un pointeur. */
+  #diagramPoint(
+    event: { clientX: number; clientY: number }
+  ): Position | null {
+    const scroll = this.shadowRoot?.querySelector('.urban-class-scroll');
+    if (!(scroll instanceof HTMLElement)) {
+      return null;
+    }
+    const rect = scroll.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left + scroll.scrollLeft) / this.#zoom,
+      y: (event.clientY - rect.top + scroll.scrollTop) / this.#zoom
+    };
+  }
+
+  /** L'id de boîte derrière un id d'item (`Boite#2` → `Boite`),
+   * null si l'id ne désigne pas une boîte. */
+  #boxOf(id: string): string | null {
+    const model = this.#doc?.getModel();
+    if (model === undefined) {
+      return null;
+    }
+    const boxId = id.includes('#') ? id.slice(0, id.indexOf('#')) : id;
+    return model.boxes.some((box) => box.id === boxId) ? boxId : null;
+  }
+
+  /** Départ d'un tracé : la poignée d'une boîte, ou Alt+appui sur la
+   * boîte elle-même. readonly : inerte (pas de poignées non plus). */
+  #connectDown(event: React.PointerEvent): void {
+    this.#suppressClick = false;
+    if (this.readonly || this.#doc === null || this.#view !== 'diagram') {
+      return;
+    }
+    const target = event.target as Element;
+    let from = target.closest?.('.uc-handle')
+      ?.getAttribute('data-connect-from') ?? null;
+    if (from === null && event.altKey) {
+      const hit = target.closest?.('[data-item-id]');
+      const id = hit?.getAttribute('data-item-id') ?? null;
+      from = id === null ? null : this.#boxOf(id);
+    }
+    if (from === null) {
+      return;
+    }
+    const at = this.#diagramPoint(event);
+    if (at === null) {
+      return;
+    }
+    event.preventDefault();
+    try {
+      (event.currentTarget as Element)
+        .setPointerCapture(event.pointerId);
+    } catch {
+      // pointeur synthétique (tests) : pas de capture, les événements
+      // arrivent quand même par bouillonnement
+    }
+    this.#connect = {
+      from, pointerId: event.pointerId, start: at, at, moved: false
+    };
+    this.#render();
+  }
+
+  #connectMove(event: React.PointerEvent): void {
+    const connect = this.#connect;
+    if (connect === null || event.pointerId !== connect.pointerId) {
+      return;
+    }
+    const at = this.#diagramPoint(event);
+    if (at === null) {
+      return;
+    }
+    connect.at = at;
+    connect.moved = true;
+    this.#render();
+  }
+
+  /** Relâché : sur une boîte → urban-class-connect ; dans le vide →
+   * rien. Le clic qui suit ne touche pas la sélection. */
+  #connectUp(event: React.PointerEvent): void {
+    const connect = this.#connect;
+    if (connect === null || event.pointerId !== connect.pointerId) {
+      return;
+    }
+    this.#connect = null;
+    this.#suppressClick = true;
+    // cible : l'élément sous le pointeur (la capture ramène tous les
+    // événements sur le conteneur) ou, à défaut, la cible directe
+    const target = event.target as Element;
+    let hit = target.closest?.('.uc-handle, [data-item-id]') ?? null;
+    if (hit === null) {
+      const under = this.shadowRoot
+        ?.elementFromPoint(event.clientX, event.clientY) ?? null;
+      hit = under?.closest?.('.uc-handle, [data-item-id]') ?? null;
+    }
+    const id = hit === null
+      ? null
+      : hit.getAttribute('data-connect-from')
+        ?? hit.getAttribute('data-item-id');
+    const to = id === null ? null : this.#boxOf(id);
+    this.#render();
+    if (to !== null) {
+      this.#finishConnect(connect.from, to);
+    }
+  }
+
+  #connectCancel(): void {
+    if (this.#connect === null) {
+      return;
+    }
+    this.#connect = null;
+    this.#suppressClick = true;
+    this.#render();
+  }
+
+  /** Échap : abandonne le tracé en cours, sinon vide la sélection. */
+  #onEscape(): void {
+    if (this.#connect !== null) {
+      this.#connectCancel();
+      return;
+    }
+    this.#clearSelection();
+  }
+
+  /** Fin d'un tracé réussi : émet urban-class-connect (annulable)
+   * puis, par défaut, insère la relation du contrat — class :
+   * association `From --> To` ; er : la boîte de départ est le côté
+   * « plusieurs » (`FROM }o--|| TO`) — et la sélectionne. Un seul
+   * urban-class-change. */
+  #finishConnect(from: string, to: string): void {
+    const genre = this.#doc?.getModel().genre;
+    if (genre === undefined) {
+      return;
+    }
+    const apply = (relation?: {
+      type?: ClassRelationType;
+      label?: string;
+      cardinality?: { from?: string | null; to?: string | null };
+      identifying?: boolean;
+    }): string => {
+      const id = this.insertRelation({ from, to, ...relation });
+      this.#setSelection([ id ], { emit: false });
+      return id;
+    };
+    const accepted = this.dispatchEvent(new CustomEvent(CONNECT_EVENT, {
+      detail: { from, to, genre, apply },
+      cancelable: true,
+      bubbles: true,
+      composed: true
+    }));
+    if (!accepted) {
+      // preventDefault : l'hôte complète (ex. colonnes d'une relation
+      // Ossie) puis appelle apply, ou recharge le texte
+      return;
+    }
+    try {
+      apply(genre === 'er'
+        ? { cardinality: { from: 'zero-or-more', to: 'exactly-one' } }
+        : {});
+    } catch (error) {
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  /** La flèche provisoire à dessiner, en coordonnées écran. */
+  #connectView(): ConnectView | null {
+    const connect = this.#connect;
+    if (connect === null || !connect.moved) {
+      return null;
+    }
+    const zoom = this.#zoom;
+    return {
+      x1: connect.start.x * zoom,
+      y1: connect.start.y * zoom,
+      x2: connect.at.x * zoom,
+      y2: connect.at.y * zoom
+    };
   }
 
   // -------------------------------------------------------------------
@@ -1256,6 +1522,10 @@ export class UrbanClassElement extends HTMLElement {
    * dans le vide ; Ctrl/Cmd ajoute ou retire (contrat,
    * comportements.repris_d_urban_sequence). */
   #pick(id: string | null, additive: boolean): void {
+    if (this.#suppressClick) {
+      this.#suppressClick = false;
+      return;
+    }
     if (id === null) {
       this.#clearSelection();
       return;

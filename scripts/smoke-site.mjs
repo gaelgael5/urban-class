@@ -212,6 +212,28 @@ server.listen(0, async () => {
       (await textOf('source-mermaid'))
         .includes('FACTURE ||--o{ ADRESSE : "adressée à"'));
 
+    // tracé d'un lien : poignée → urban-class-connect → popup démo
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.uc-handle[data-connect-from="PRODUIT"]') !== null);
+    await page.evaluate(() => {
+      const root = document.getElementById('editeur').shadowRoot;
+      const send = (type, target, init = {}) => target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerId: 3, ...init }));
+      send('pointerdown',
+        root.querySelector('.uc-handle[data-connect-from="PRODUIT"]'));
+      send('pointermove', root.querySelector('.urban-class-scroll'),
+        { clientX: 40, clientY: 40 });
+      send('pointerup', root.querySelector('[data-item-id="CLIENT"]'));
+    });
+    await page.waitForSelector('#relation-dialogue[open]');
+    await page.fill('#relation-libelle', 'vendu à');
+    await page.click('#relation-ok');
+    check('tirer un lien ouvre la popup démo ; apply insère'
+      + ' PRODUIT }o--|| CLIENT (départ = côté « plusieurs »)',
+      (await textOf('source-mermaid'))
+        .includes('PRODUIT }o--|| CLIENT : "vendu à"'));
+
     // déposer un objet déjà présent : signalé, rien d'inséré
     await drop('produit');
     check('déposer un objet déjà présent le signale (DUPLICATE_ID)',
