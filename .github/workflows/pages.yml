@@ -35,10 +35,13 @@ jobs:
       - name: Build the demonstration site
         run: npm run build:site
 
-      # Pages doit avoir été activé une fois (Settings → Pages →
-      # Source : GitHub Actions) : le GITHUB_TOKEN ne peut pas créer
-      # le site Pages — voir README, section Développement.
+      # enablement : active Pages (source : GitHub Actions) à la
+      # première exécution ; sans effet ensuite. Si l'activation est
+      # refusée, l'activer une fois dans Settings → Pages → Source :
+      # GitHub Actions — voir README, section Développement.
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - uses: actions/upload-pages-artifact@v3
         with:
