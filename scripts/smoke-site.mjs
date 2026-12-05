@@ -451,6 +451,23 @@ server.listen(0, async () => {
     check('glisser une boîte la déplace et écrit sa position dans'
       + ' l’annexe (onglet à jour)', true);
 
+    // bouton « Réorganiser » : tout le diagramme se range, chaque
+    // boîte a sa position dans l'annexe
+    await page.evaluate(() => {
+      const root = document.getElementById('editeur').shadowRoot;
+      [ ...root.querySelectorAll('.urban-class-bar button') ]
+        .find((button) => button.textContent === 'Réorganiser')
+        .click();
+    });
+    await page.waitForFunction(() => {
+      const editor = document.getElementById('editeur');
+      const items = editor.getSource().extend?.items ?? {};
+      return editor.getModel().boxes
+        .every((box) => items[box.id]?.position !== undefined);
+    });
+    check('« Réorganiser » range tout le diagramme et écrit chaque'
+      + ' position dans l’annexe', true);
+
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {
       console.log('   erreurs :', pageErrors.slice(0, 3).join(' // '));

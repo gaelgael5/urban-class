@@ -363,13 +363,14 @@ interface ViewProps {
   onToolboxAction: (tool: ToolboxTool) => void;
   onPlace: (event: React.MouseEvent) => void;
   onDeleteSelection: () => void;
+  onAutoLayout: () => void;
 }
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
   onInlineCommit, onInlineCancel, onCanvasDown, onCanvasMove,
   onCanvasUp, onCanvasCancel, onNudge, onToolsToggle, onTool, onUndo,
-  onRedo, onToolboxAction, onPlace, onDeleteSelection
+  onRedo, onToolboxAction, onPlace, onDeleteSelection, onAutoLayout
 }: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -439,6 +440,13 @@ function View({
             </button>
           </div>
         )}
+        <button type="button"
+          title={state.hasSelection
+            ? 'Réorganiser la sélection (les autres boîtes ne'
+              + ' bougent pas)'
+            : 'Réorganiser tout le diagramme'}
+          disabled={state.readOnly}
+          onClick={onAutoLayout}>Réorganiser</button>
         <button type="button" title="Annuler (Ctrl+Z)"
           disabled={!state.canUndo || state.readOnly}
           onClick={onUndo}>↶</button>
@@ -1338,6 +1346,7 @@ export class UrbanClassElement extends HTMLElement {
         onToolboxAction={(tool) => this.#toolboxAction(tool)}
         onPlace={(event) => this.#place(event)}
         onDeleteSelection={() => this.#deleteSelection()}
+        onAutoLayout={() => this.#autoLayoutAction()}
       />
     );
   }
@@ -1959,6 +1968,29 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
+  /** Bouton « Réorganiser » de la barre : replace la sélection si
+   * elle n'est pas vide (les autres boîtes ne bougent pas), sinon
+   * tout le diagramme. */
+  #autoLayoutAction(): void {
+    if (this.readonly) {
+      return;
+    }
+    const ids = [ ...new Set(this.#selection
+      .map((id) => this.#movableOf(id))
+      .filter((movable): movable is string => movable !== null)) ];
+    try {
+      this.autoLayout(ids.length > 0 ? ids : undefined);
+    } catch (error) {
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
   /** Le panneau d'outils ouvert, aux coordonnées écran (zoom), à
    * droite de la boîte ; null si fermé ou boîte disparue. */
   #toolsView(layout: Layout | null): ToolsPanelView | null {
@@ -2307,6 +2339,13 @@ export class UrbanClassElement extends HTMLElement {
       ];
       const subset = ids === undefined ? null : new Set(ids);
       if (subset !== null) {
+        const known = new Set(all);
+        for (const id of subset) {
+          if (!known.has(id)) {
+            throw new UrbanClassError(
+              'UNKNOWN_ID', `boîte inconnue : ${ id }`, { id });
+          }
+        }
         for (const id of all) {
           if (!subset.has(id)) {
             const position = doc.positionOf(id);

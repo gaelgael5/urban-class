@@ -4,7 +4,22 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
-## [Unreleased]
+## [0.2.0] — 2026-12-05
+
+### Réorganiser tout le diagramme ou une sélection
+(ticket « Réorganiser automatiquement tout le diagramme ou une
+sélection (autoLayout) » — ajout mineur au contrat)
+
+- **Bouton « Réorganiser »** dans la barre : replace tout le
+  diagramme, ou seulement la sélection si elle n'est pas vide (les
+  autres boîtes ne bougent pas) ; inactif en lecture seule (ajout
+  `comportements.reorganiser` au contrat). Même moteur et même
+  déterminisme que le placement automatique initial : le même texte
+  se range toujours aux mêmes positions.
+- `autoLayout(ids)` refuse maintenant un id inconnu (`UNKNOWN_ID`,
+  rien ne bouge) au lieu de l'ignorer en silence. Toujours une seule
+  action annulable et un seul `urban-class-change`, positions
+  écrites dans l'annexe.
 
 ### Déplacer une boîte au glisser-déposer ou au clavier
 (ticket « Déplacer une boîte au glisser-déposer ou au clavier » —
@@ -59,6 +74,8 @@ ajout mineur au contrat)
 - **Touche Suppr** (ou Retour arrière) sur le dessin : retire la
   sélection — une boîte part avec ses relations et ses notes
   rattachées ; annulable ; inopérant en lecture seule.
+
+## [0.1.0] — 2026-12-05
 
 ### Outils d'objet injectés, annuler/rétablir au dessin
 (ajout mineur au contrat)
