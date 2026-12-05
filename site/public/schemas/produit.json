@@ -1,0 +1,16 @@
+{
+  "$id": "https://exemple.ossie/schemas/produit.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Produit",
+  "description": "Un produit du catalogue.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "x-keys": [ "PK" ],
+      "description": "référence catalogue" },
+    "libelle": { "type": "string" },
+    "prix": { "type": "number" },
+    "stock": { "type": "integer" },
+    "actif": { "type": "boolean" }
+  },
+  "required": [ "id", "libelle", "prix" ]
+}

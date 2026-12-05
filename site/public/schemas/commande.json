@@ -1,0 +1,18 @@
+{
+  "$id": "https://exemple.ossie/schemas/commande.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Commande",
+  "description": "Une commande passée par un client.",
+  "type": "object",
+  "properties": {
+    "numero": { "type": "string", "x-keys": [ "PK" ],
+      "description": "numéro de commande" },
+    "client_id": { "type": "string", "format": "uuid",
+      "x-keys": [ "FK" ] },
+    "passee_le": { "type": "string", "format": "date-time" },
+    "statut": { "type": "string",
+      "description": "brouillon, validée, livrée" },
+    "total": { "type": "number" }
+  },
+  "required": [ "numero", "client_id" ]
+}

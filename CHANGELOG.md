@@ -6,6 +6,19 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Site de démonstration : boîte à outils JSON Schema
+
+- Colonne « Boîte à outils » à gauche (démo seulement) : des objets
+  décrits en JSON Schema (`site/public/schemas/`), filtrables, à
+  glisser dans le diagramme (ou double-clic). Le dépôt n'utilise que
+  le contrat : `insertBox` + `insertMember` (types et clés PK/FK
+  déduits du schéma — `type`/`format`, `x-keys`, `description` en
+  commentaire d'attribut), puis le schéma d'origine (`$id`) accroché
+  à la boîte en référence d'annexe (`reference`,
+  `type: json-schema`). Nom de boîte selon le genre : PascalCase
+  (class), MAJUSCULES_SOULIGNÉES (er). Un objet déjà présent est
+  signalé (DUPLICATE_ID) et sélectionné au lieu d'être dupliqué.
+
 ### Méthodes d'insertion et de retrait
 (début du ticket « Ajouter et supprimer classes, entités et notes »)
 

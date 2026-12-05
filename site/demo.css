@@ -80,6 +80,53 @@ code {
   min-width: 0;
 }
 
+/* boîte à outils (démo) : objets JSON Schema à glisser */
+.outils {
+  flex: 0 0 210px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+
+.outils input[type="search"] {
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--texte);
+}
+
+.outils-liste {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.outil {
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  padding: 6px 8px;
+  background: var(--surface);
+  cursor: grab;
+}
+
+.outil:hover { border-color: var(--accent); }
+
+.outil-nom { font-weight: 600; }
+
+.outil-champs {
+  color: var(--estompe);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .panneau {
   flex: 2;
   display: flex;
@@ -306,4 +353,6 @@ button.actif {
   .separateur { display: none; }
   /* une largeur posée à la barre ne vaut plus en colonne */
   .colonne { flex: none !important; }
+  .outils { flex: none; }
+  .outils-liste { max-height: 220px; }
 }

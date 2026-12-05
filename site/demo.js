@@ -443,6 +443,17 @@ const PAGE = `
       place.</p>
   </header>
   <main id="espace">
+    <aside class="cadre outils" id="outils">
+      <div class="titre">Boîte à outils</div>
+      <input id="outils-filtre" type="search" placeholder="Filtrer…"
+        aria-label="Filtrer les objets">
+      <div id="outils-liste" class="outils-liste"></div>
+      <p class="aide">Objets de démonstration décrits en
+        <strong>JSON Schema</strong>. Glissez un objet dans le
+        diagramme (ou double-cliquez) : il s'insère par
+        <code>insertBox</code> + <code>insertMember</code>, avec le
+        schéma en référence d'annexe.</p>
+    </aside>
     <section class="cadre colonne" id="colonne-editeur">
       <div class="titre" id="titre-composant">Composant &lt;urban-class&gt;</div>
       <div class="commandes">
@@ -685,6 +696,165 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   editor.addEventListener('urban-class-change', () => {
     grid.refresh(editor);
   });
+
+  // ------------------------------------------------------------------
+  // Boîte à outils (démo seulement) : des objets décrits en JSON
+  // Schema (site/public/schemas/), filtrables, à glisser dans le
+  // diagramme. Le dépôt n'utilise que le contrat : insertBox +
+  // insertMember, puis update(id, { extend: { reference } }) pour
+  // garder le schéma d'origine en référence d'annexe.
+  // ------------------------------------------------------------------
+
+  /** `type`/`format` JSON Schema → type affiché dans le diagramme. */
+  const schemaTypeOf = (property = {}) => {
+    if (property.format === 'date') {
+      return 'date';
+    }
+    if (property.format === 'date-time') {
+      return 'datetime';
+    }
+    if (property.format === 'uuid') {
+      return 'uuid';
+    }
+    return { integer: 'int', number: 'decimal', boolean: 'bool',
+      string: 'string', array: 'list', object: 'object'
+    }[property.type] ?? 'string';
+  };
+
+  /** Nom Mermaid d'une boîte selon le genre : PascalCase (class) ou
+   * MAJUSCULES_SOULIGNÉES (er), sans accents. */
+  const boxNameOf = (title, genre) => {
+    const words = title.normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .split(/[^A-Za-z0-9]+/)
+      .filter((word) => word !== '');
+    return genre === 'er'
+      ? words.join('_').toUpperCase()
+      : words.map((word) =>
+        word[0].toUpperCase() + word.slice(1)).join('');
+  };
+
+  const insertFromSchema = (schema) => {
+    const genre = editor.getModel().genre;
+    const id = boxNameOf(schema.title ?? 'Objet', genre);
+    try {
+      editor.insertBox({ id, label: schema.title });
+    } catch (failure) {
+      if (failure.code === 'DUPLICATE_ID') {
+        say(`« ${ schema.title } » est déjà dans le diagramme (${ id })`);
+        editor.select([ id ]);
+        grid.show(editor.getSelection(),
+          (target, patch) => editor.update(target, patch), editor);
+        showTab('proprietes');
+        return;
+      }
+      throw failure;
+    }
+    for (const [ name, property ] of
+      Object.entries(schema.properties ?? {})) {
+      if (genre === 'er') {
+        editor.insertMember(id, {
+          kind: 'attribute',
+          type: schemaTypeOf(property),
+          name,
+          keys: property['x-keys'] ?? [],
+          comment: property.description ?? null
+        });
+      } else {
+        editor.insertMember(id, {
+          kind: 'attribute',
+          visibility: '+',
+          name,
+          type: schemaTypeOf(property)
+        });
+      }
+    }
+    // le schéma d'origine reste accroché à la boîte (annexe
+    // `reference` du contrat) — c'est la clé que l'hôte exploitera
+    editor.update(id, { extend: { reference: {
+      cle: schema.$id ?? schema.title, type: 'json-schema',
+      nom: schema.title
+    } } });
+    editor.select([ id ]);
+    grid.show(editor.getSelection(),
+      (target, patch) => editor.update(target, patch), editor);
+    showTab('proprietes');
+    say(`« ${ schema.title } » inséré (${
+      Object.keys(schema.properties ?? {}).length } champs)`);
+  };
+
+  const outilsListe = document.getElementById('outils-liste');
+  const outilsFiltre = document.getElementById('outils-filtre');
+  const schemas = new Map();
+
+  const renderOutils = () => {
+    const filtre = outilsFiltre.value.trim().toLowerCase();
+    outilsListe.replaceChildren();
+    for (const [ name, schema ] of schemas) {
+      const champs = Object.keys(schema.properties ?? {});
+      const matiere = (schema.title + ' ' + champs.join(' '))
+        .toLowerCase();
+      if (filtre !== '' && !matiere.includes(filtre)) {
+        continue;
+      }
+      const item = el('div', {
+        className: 'outil', draggable: true,
+        title: schema.description ?? ''
+      },
+      el('div', { className: 'outil-nom' }, schema.title),
+      el('div', { className: 'outil-champs' }, champs.join(', ')));
+      item.dataset.outil = name;
+      item.addEventListener('dragstart', (event) => {
+        event.dataTransfer.setData('text/plain', name);
+        event.dataTransfer.effectAllowed = 'copy';
+      });
+      item.addEventListener('dblclick',
+        () => insertFromSchema(schema));
+      outilsListe.append(item);
+    }
+    if (outilsListe.children.length === 0) {
+      outilsListe.append(el('p', { className: 'grille-vide' },
+        'Aucun objet ne correspond au filtre.'));
+    }
+  };
+
+  outilsFiltre.addEventListener('input', renderOutils);
+
+  editor.addEventListener('dragover', (event) => {
+    if (event.dataTransfer?.types.includes('text/plain')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    }
+  });
+  editor.addEventListener('drop', (event) => {
+    const name = event.dataTransfer?.getData('text/plain');
+    const schema = schemas.get(name);
+    if (schema === undefined) {
+      return;
+    }
+    event.preventDefault();
+    insertFromSchema(schema);
+  });
+
+  (async () => {
+    try {
+      const index = await fetch(fixturesBase + 'schemas/index.json');
+      if (!index.ok) {
+        return;
+      }
+      for (const name of await index.json()) {
+        const response = await fetch(
+          fixturesBase + 'schemas/' + name + '.json');
+        if (response.ok) {
+          schemas.set(name, await response.json());
+        }
+      }
+      renderOutils();
+    } catch {
+      outilsListe.replaceChildren(el('p', { className: 'grille-vide' },
+        'Objets de démonstration indisponibles.'));
+    }
+  })();
 
   // barre de séparation : glisser (ou flèches) pour répartir la
   // largeur entre le composant et le panneau ; double-clic remet la

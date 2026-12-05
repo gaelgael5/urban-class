@@ -1,0 +1,16 @@
+{
+  "$id": "https://exemple.ossie/schemas/facture.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Facture",
+  "description": "La facture émise pour une commande livrée.",
+  "type": "object",
+  "properties": {
+    "numero": { "type": "string", "x-keys": [ "PK" ] },
+    "commande_numero": { "type": "string", "x-keys": [ "FK" ] },
+    "emise_le": { "type": "string", "format": "date" },
+    "montant_ht": { "type": "number" },
+    "montant_ttc": { "type": "number" },
+    "reglee": { "type": "boolean" }
+  },
+  "required": [ "numero", "commande_numero", "montant_ttc" ]
+}

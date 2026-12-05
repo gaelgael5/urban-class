@@ -16,7 +16,8 @@ import { readFileSync } from 'node:fs';
 const ROOT = process.argv[2] ?? 'dist-site';
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.mmd': 'text/plain', '.yaml': 'text/yaml', '.map': 'application/json'
+  '.mmd': 'text/plain', '.yaml': 'text/yaml', '.map': 'application/json',
+  '.json': 'application/json'
 };
 
 const server = http.createServer((request, response) => {
@@ -129,6 +130,45 @@ server.listen(0, async () => {
       await textOf('source-mermaid') === expectedEr);
     check('le modèle passe au genre er',
       (await textOf('modele')).includes('"genre": "er"'));
+
+    // boîte à outils (démo) : objets JSON Schema, filtre, dépôt
+    await page.waitForFunction(() =>
+      document.querySelectorAll('#outils-liste .outil').length > 0);
+    const outils = await page.evaluate(() =>
+      document.querySelectorAll('#outils-liste .outil').length);
+    check('la boîte à outils liste les objets JSON Schema', outils === 6);
+    await page.fill('#outils-filtre', 'facture');
+    const filtres = await page.evaluate(() =>
+      document.querySelectorAll('#outils-liste .outil').length);
+    check('le filtre de la boîte à outils réduit la liste',
+      filtres === 1);
+    await page.fill('#outils-filtre', '');
+
+    // dépôt simulé : l'objet « Adresse » devient une entité
+    const drop = (name) => page.evaluate((outil) => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', outil);
+      document.getElementById('editeur').dispatchEvent(new DragEvent(
+        'drop', { bubbles: true, dataTransfer: transfer }));
+    }, name);
+    await drop('adresse');
+    const apresDepot = await textOf('source-mermaid');
+    check('déposer « Adresse » insère l’entité ADRESSE (insertBox)',
+      apresDepot.includes('ADRESSE["Adresse"]'));
+    check('les champs du schéma deviennent des attributs'
+      + ' (insertMember)', apresDepot.includes('uuid id PK')
+      && apresDepot.includes('uuid client_id FK "le client"'));
+    check('le schéma d’origine est en référence d’annexe',
+      (await textOf('source-annexe')).includes('json-schema'));
+    check('l’objet déposé est sélectionné, la grille le montre',
+      (await visiblePanels()).join(',') === 'proprietes'
+      && (await textOf('grille')).includes('Entité'));
+
+    // déposer un objet déjà présent : signalé, rien d'inséré
+    await drop('produit');
+    check('déposer un objet déjà présent le signale (DUPLICATE_ID)',
+      (await textOf('messages')).includes('déjà dans le diagramme')
+      && !(await textOf('source-mermaid')).includes('PRODUIT["Produit"]'));
 
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {

@@ -1,0 +1,15 @@
+{
+  "$id": "https://exemple.ossie/schemas/ligne-commande.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ligne de commande",
+  "description": "Une ligne d'une commande : un produit, une quantité.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "x-keys": [ "PK" ] },
+    "commande_numero": { "type": "string", "x-keys": [ "FK" ] },
+    "produit_id": { "type": "string", "x-keys": [ "FK" ] },
+    "quantite": { "type": "integer" },
+    "prix_unitaire": { "type": "number" }
+  },
+  "required": [ "id", "commande_numero", "produit_id", "quantite" ]
+}
