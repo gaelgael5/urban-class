@@ -31,6 +31,15 @@ function escapeXml(text: string): string {
 interface Pen {
   palette: Palette;
   parts: string[];
+  /** Ids sélectionnés : leurs éléments portent data-selected. */
+  selected: ReadonlySet<string>;
+}
+
+/** L'attribut data-item-id, plus data-selected si l'id est
+ * sélectionné (le surlignage est fait en CSS par l'élément). */
+function itemAttrs(pen: Pen, id: string): string {
+  const selected = pen.selected.has(id) ? ' data-selected="true"' : '';
+  return `data-item-id="${ escapeXml(id) }"${ selected }`;
 }
 
 function vectorOf(direction: Direction): Position {
@@ -58,7 +67,7 @@ function polyline(points: Position[]): string {
 function renderClassBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
-  parts.push(`<g data-item-id="${ escapeXml(box.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, box.id) }>`);
   parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
     + ` height="${ height }" rx="3" fill="${ palette.surface }"`
     + ` stroke="${ palette.border }" stroke-width="1"/>`);
@@ -89,7 +98,7 @@ function renderClassBox(pen: Pen, box: BoxLayout): void {
         ? ' text-decoration="underline"'
         : '';
       const style = line.italic ? ' font-style="italic"' : '';
-      parts.push(`<text data-item-id="${ escapeXml(line.id) }"`
+      parts.push(`<text ${ itemAttrs(pen, line.id) }`
         + ` x="${ x + PAD_X }" y="${ lineY + 13 }"`
         + ` font-size="${ FONT_SIZE }"`
         + ` font-family="${ escapeXml(pen.palette.fontFamilyMono) }"`
@@ -107,7 +116,7 @@ function renderClassBox(pen: Pen, box: BoxLayout): void {
 function renderEntityBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
-  parts.push(`<g data-item-id="${ escapeXml(box.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, box.id) }>`);
   parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
     + ` height="${ height }" rx="3" fill="${ palette.surface }"`
     + ` stroke="${ palette.border }" stroke-width="1"/>`);
@@ -131,7 +140,7 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
     const tooltip = row.comment !== null
       ? `<title>${ escapeXml(row.comment) }</title>`
       : '';
-    parts.push(`<g data-item-id="${ escapeXml(row.id) }">${ tooltip }`
+    parts.push(`<g ${ itemAttrs(pen, row.id) }>${ tooltip }`
       + `<text x="${ typeX }" y="${ rowY + 13 }"`
       + ` font-size="${ FONT_SIZE }" font-family="${
         escapeXml(palette.fontFamilyMono) }"`
@@ -156,7 +165,7 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
 function renderNoteBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
-  parts.push(`<g data-item-id="${ escapeXml(box.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, box.id) }>`);
   parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
     + ` height="${ height }" rx="3" fill="${ palette.noteFill }"`
     + ` stroke="${ palette.noteBorder }" stroke-width="1"/>`);
@@ -311,7 +320,7 @@ function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
   const start = points[0];
   const end = points[points.length - 1];
 
-  parts.push(`<g data-item-id="${ escapeXml(edge.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, edge.id) }>`);
   if (genre === 'class') {
     // marqueur : triangle / flèche côté to (fin), losange côté from
     // (début) pour composition et agrégation
@@ -406,15 +415,17 @@ export interface RenderResult {
 /**
  * Le contenu SVG du diagramme (sans l'élément <svg> enveloppant).
  * `unknownCount` : nombre de lignes non interprétées, signalées par
- * un repère discret.
+ * un repère discret. `selected` : ids dont les éléments portent
+ * data-selected (surlignage CSS côté élément).
  */
 export function renderDiagram(
   model: ClassModel,
   layout: Layout,
   palette: Palette,
-  unknownCount = 0
+  unknownCount = 0,
+  selected: ReadonlySet<string> = new Set()
 ): string {
-  const pen: Pen = { palette, parts: [] };
+  const pen: Pen = { palette, parts: [], selected };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
 
   for (const noteEdge of layout.noteEdges) {

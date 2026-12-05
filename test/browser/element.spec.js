@@ -230,3 +230,91 @@ describe('export', () => {
     expect(svg).not.toContain('var(--urban-class-');
   });
 });
+
+describe('sélection au clic', () => {
+  const ready = async (element) => {
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+  };
+  const clickOn = (element, id, init = {}) => {
+    element.shadowRoot.querySelector(`[data-item-id="${ id }"]`)
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, ...init }));
+  };
+
+  it("cliquer une boîte émet urban-class-select (annulable, items,"
+    + ' apply) et la surligne', async () => {
+    const element = mount();
+    await ready(element);
+    const selections = [];
+    element.addEventListener('urban-class-select', (event) => {
+      event.preventDefault();
+      selections.push(event.detail);
+    });
+    clickOn(element, 'Client');
+    expect(selections.length).toBe(1);
+    expect(selections[0].items.map((item) => item.id))
+      .toEqual([ 'Client' ]);
+    expect(element.getSelection().map((item) => item.id))
+      .toEqual([ 'Client' ]);
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-selected');
+    // apply(id, patch) modifie par update()
+    selections[0].apply('Client',
+      { extend: { description: 'la racine' } });
+    expect(element.getSource().extend.items.Client.description)
+      .toBe('la racine');
+  });
+
+  it('cliquer une ligne de membre sélectionne le membre, pas la'
+    + ' boîte', async () => {
+    const element = mount();
+    await ready(element);
+    clickOn(element, 'Client#0');
+    expect(element.getSelection().map((item) => item.id))
+      .toEqual([ 'Client#0' ]);
+    expect(element.getSelection()[0].kind).toBe('attribute');
+  });
+
+  it('Ctrl ajoute et retire ; clic dans le vide et Échap vident',
+    async () => {
+      const element = mount();
+      await ready(element);
+      const emitted = [];
+      element.addEventListener('urban-class-select', (event) => {
+        event.preventDefault();
+        emitted.push(event.detail.items.map((item) => item.id));
+      });
+      clickOn(element, 'Client');
+      clickOn(element, 'Commande', { ctrlKey: true });
+      expect(emitted[emitted.length - 1])
+        .toEqual([ 'Client', 'Commande' ]);
+      clickOn(element, 'Client', { ctrlKey: true });
+      expect(emitted[emitted.length - 1]).toEqual([ 'Commande' ]);
+      // clic dans le vide (le fond du dessin) : sélection vidée
+      element.shadowRoot.querySelector('.urban-class-diagram')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(emitted[emitted.length - 1]).toEqual([]);
+      // Échap
+      clickOn(element, 'Client');
+      element.shadowRoot.querySelector('.urban-class-scroll')
+        .dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape', bubbles: true
+        }));
+      expect(emitted[emitted.length - 1]).toEqual([]);
+      expect(element.getSelection()).toEqual([]);
+    });
+
+  it('select() programmatique surligne sans émettre', async () => {
+    const element = mount();
+    await ready(element);
+    let emitted = 0;
+    element.addEventListener('urban-class-select', () => emitted++);
+    element.select([ 'Commande' ]);
+    expect(element.getSelection().map((item) => item.id))
+      .toEqual([ 'Commande' ]);
+    expect(emitted).toBe(0);
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-selected');
+  });
+});

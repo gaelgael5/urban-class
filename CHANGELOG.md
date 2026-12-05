@@ -23,6 +23,25 @@ une rupture du contrat est une version majeure).
   `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
   exécute les deux (`URBAN_CLASS_TS_MODELS`).
 
+### Sélection au clic et grille de propriétés
+(début du ticket « Sélection, propriétés et références »)
+
+- Composant : clic au plus près (boîte, membre, relation, note —
+  chaque élément SVG porte `data-item-id`), curseur main au survol,
+  Ctrl/Cmd ajoute ou retire, clic dans le vide ou Échap vide la
+  sélection, surlignage à l'accent du thème ; événement annulable
+  `urban-class-select` `{ items, apply }` du contrat
+  (`preventDefault()` : l'hôte affiche sa grille) ; `select(ids)`
+  programmatique surligne sans émettre.
+- Site : onglet « Propriétés » (ouvert par défaut) avec la grille de
+  l'hôte reprise d'urban-sequence — propriétés de l'élément cliqué
+  (libellé de relation et texte de note modifiables par `apply`,
+  description Markdown et référence vers un objet de l'hôte sur
+  l'annexe, le reste en lecture seule pour l'instant), et références
+  du diagramme (`updateDiagram`) quand rien n'est sélectionné.
+- Reste du ticket : lasso, petite fenêtre intégrée (défaut sans
+  `preventDefault`), délégué `textEditor`, pictogramme de lien.
+
 ### Site de démonstration : surfaces de travail pleine hauteur
 
 - Le composant et le panneau Mermaid / Annexe / Modèle descendent

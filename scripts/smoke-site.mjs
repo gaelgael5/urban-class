@@ -88,14 +88,34 @@ server.listen(0, async () => {
       [ ...document.querySelectorAll('[data-panneau]') ]
         .filter((panel) => panel.getBoundingClientRect().height > 0)
         .map((panel) => panel.dataset.panneau));
-    check('au chargement, seul le panneau Mermaid est visible',
-      (await visiblePanels()).join(',') === 'mermaid');
+    check('au chargement, seul le panneau Propriétés est visible',
+      (await visiblePanels()).join(',') === 'proprietes');
+    check('rien n’est sélectionné : la grille montre le diagramme',
+      (await textOf('grille')).includes('Diagramme'));
     await page.click('[data-onglet="annexe"]');
     check('cliquer l’onglet Annexe affiche le panneau Annexe seul',
       (await visiblePanels()).join(',') === 'annexe');
     await page.click('[data-onglet="modele"]');
     check('cliquer l’onglet Modèle affiche le panneau Modèle seul',
       (await visiblePanels()).join(',') === 'modele');
+
+    // cliquer un élément du dessin remplit la grille de propriétés
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="Client"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    check('cliquer une boîte ouvre l’onglet Propriétés',
+      (await visiblePanels()).join(',') === 'proprietes');
+    const grille = await textOf('grille');
+    check('la grille montre l’élément cliqué (Classe, Client)',
+      grille.includes('Classe') && grille.includes('Client'));
+    const highlighted = await page.evaluate(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-selected]').length);
+    check('l’élément cliqué est surligné dans le dessin',
+      highlighted > 0);
+    await page.keyboard.press('Escape');
     await page.click('[data-onglet="mermaid"]');
 
     // exemple entité-relation

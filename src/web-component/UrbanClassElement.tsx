@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import {
   CHANGE_EVENT,
   HISTORY_EVENT,
+  SELECT_EVENT,
   ZOOM_EVENT,
   type ClassExtend,
   type ClassModel,
@@ -122,6 +123,19 @@ const STYLE = `
   min-height: 0;
 }
 .urban-class-diagram { line-height: 0; }
+.urban-class-diagram [data-item-id] { cursor: pointer; }
+.urban-class-diagram g[data-selected] > rect {
+  stroke: var(--uc-accent);
+  stroke-width: 2;
+}
+.urban-class-diagram g[data-selected] > polyline {
+  stroke: var(--uc-accent);
+  stroke-width: 2;
+}
+.urban-class-diagram text[data-selected],
+.urban-class-diagram g[data-selected] > text {
+  fill: var(--uc-accent);
+}
 .urban-class-source {
   flex: 1;
   width: 100%;
@@ -160,9 +174,11 @@ interface ViewProps {
   state: ViewState;
   onSourceInput: (text: string) => void;
   onZoom: (action: 'in' | 'out' | '100' | 'fit-width' | 'fit-all') => void;
+  onPick: (id: string | null, additive: boolean) => void;
+  onEscape: () => void;
 }
 
-function View({ state, onSourceInput, onZoom }: ViewProps):
+function View({ state, onSourceInput, onZoom, onPick, onEscape }: ViewProps):
   React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -226,7 +242,21 @@ function View({ state, onSourceInput, onZoom }: ViewProps):
           {state.sourceError.message}
         </div>
       )}
-      <div className="urban-class-scroll">
+      <div
+        className="urban-class-scroll"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            onEscape();
+          }
+        }}
+        onClick={(event) => {
+          const hit = (event.target as Element)
+            .closest?.('[data-item-id]');
+          onPick(hit?.getAttribute('data-item-id') ?? null,
+            event.ctrlKey || event.metaKey);
+        }}
+      >
         <div
           className="urban-class-diagram"
           // le SVG est produit par le composant lui-même (render/svg.ts)
@@ -434,6 +464,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#undoStack = [];
     this.#redoStack = [];
     this.#emittedOrphans = new Set();
+    this.#selection = [];
     this.#hasSource = true;
     this.#text = source.mermaid;
 
@@ -600,7 +631,7 @@ export class UrbanClassElement extends HTMLElement {
         kind: 'diagram',
         svg: layout !== null && model !== null
           ? renderDiagram(model, layout, livePalette(),
-            this.#unknownCount())
+            this.#unknownCount(), new Set(this.#selection))
           : '',
         svgWidth: layout?.width ?? 0,
         svgHeight: layout?.height ?? 0,
@@ -615,6 +646,8 @@ export class UrbanClassElement extends HTMLElement {
         state={state}
         onSourceInput={(text) => this.#onSourceInput(text)}
         onZoom={(action) => this.#onZoomAction(action)}
+        onPick={(id, additive) => this.#pick(id, additive)}
+        onEscape={() => this.#clearSelection()}
       />
     );
   }
@@ -929,7 +962,55 @@ export class UrbanClassElement extends HTMLElement {
           'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
       }
     }
+    // programmatique : surligne sans émettre urban-class-select
+    this.#setSelection(ids, { emit: false });
+  }
+
+  /** Clic dans le dessin : id de l'élément le plus proche, ou null
+   * dans le vide ; Ctrl/Cmd ajoute ou retire (contrat,
+   * comportements.repris_d_urban_sequence). */
+  #pick(id: string | null, additive: boolean): void {
+    if (id === null) {
+      this.#clearSelection();
+      return;
+    }
+    let next: string[];
+    if (additive) {
+      next = this.#selection.includes(id)
+        ? this.#selection.filter((other) => other !== id)
+        : [ ...this.#selection, id ];
+    } else {
+      next = [ id ];
+    }
+    this.#setSelection(next, { emit: true });
+  }
+
+  #clearSelection(): void {
+    if (this.#selection.length === 0) {
+      return;
+    }
+    this.#setSelection([], { emit: true });
+  }
+
+  #setSelection(ids: string[], options: { emit: boolean }): void {
     this.#selection = [ ...ids ];
+    if (options.emit) {
+      // annulable : preventDefault() signifie « pas de petite fenêtre
+      // intégrée, l'hôte affiche sa grille » — la fenêtre intégrée
+      // arrive avec la suite du ticket « Sélection, propriétés et
+      // références », l'événement et apply sont déjà du contrat
+      this.dispatchEvent(new CustomEvent(SELECT_EVENT, {
+        detail: {
+          items: this.getSelection(),
+          apply: (id: string, patch: Record<string, unknown>) =>
+            this.update(id, patch)
+        },
+        cancelable: true,
+        bubbles: true,
+        composed: true
+      }));
+    }
+    this.#render();
   }
 
   getSelection(): Item[] {
