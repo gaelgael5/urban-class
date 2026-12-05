@@ -15,14 +15,31 @@
 
 * { box-sizing: border-box; }
 
+/* la page occupe l'écran : les surfaces de travail descendent
+ * jusqu'en bas, chacune défile en interne */
+html, body { height: 100%; }
+
 body {
   margin: 0;
   padding: 16px;
+  display: flex;
+  flex-direction: column;
   background: var(--fond);
   color: var(--texte);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   line-height: 1.45;
+}
+
+header { flex: none; }
+
+/* la page se construit dans #app (site/demo.js) : il occupe toute la
+ * hauteur et distribue header / espace en colonne */
+#app {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 header h1 {
@@ -45,7 +62,8 @@ code {
   display: flex;
   gap: 12px;
   align-items: stretch;
-  min-height: 70vh;
+  flex: 1;
+  min-height: 0;
 }
 
 .cadre {
@@ -196,8 +214,10 @@ button.actif {
 }
 
 @media (max-width: 960px) {
-  #espace { flex-direction: column; }
-  .panneau { max-width: none; }
+  /* en colonne, la page reprend son défilement naturel */
+  html, body { height: auto; }
+  #espace { flex-direction: column; flex: none; }
+  .panneau { max-width: none; min-height: 320px; }
   .separateur { display: none; }
   /* une largeur posée à la barre ne vaut plus en colonne */
   .colonne { flex: none !important; }

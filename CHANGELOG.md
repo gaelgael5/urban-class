@@ -23,6 +23,14 @@ une rupture du contrat est une version majeure).
   `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
   exécute les deux (`URBAN_CLASS_TS_MODELS`).
 
+### Site de démonstration : surfaces de travail pleine hauteur
+
+- Le composant et le panneau Mermaid / Annexe / Modèle descendent
+  jusqu'en bas de l'écran, quelle que soit la hauteur de la fenêtre ;
+  chaque surface défile en interne, la page ne défile plus. En
+  disposition colonne (petits écrans), le défilement naturel de la
+  page est conservé.
+
 ### Site de démonstration : onglets réparés
 
 - Les onglets Mermaid / Annexe / Modèle ne basculaient pas :
