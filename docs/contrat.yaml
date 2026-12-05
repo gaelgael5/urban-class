@@ -177,7 +177,7 @@ methodes:
   "select(ids)": ""
   "getSelection()": "→ [Item]"
   # édition (toutes émettent urban-class-change ; en structure=host, seules moveTo et autoLayout s'appliquent, les autres émettent urban-class-request)
-  "update(id, patch)": "modifie un item (champs du modèle et/ou extend)"
+  "update(id, patch)": "modifie un item (champs du modèle et/ou extend) ; patch.id sur une boîte la renomme — toutes les lignes qui la citent (relations, notes, membres, annotations) sont réécrites et ses entrées d'annexe suivent (nom pris → DUPLICATE_ID, invalide → INVALID_NAME, ligne non comprise par le parseur citant le nom → RENAME_BLOCKED)"
   "updateDiagram({ extend })": "comme urban-sequence"
   "insertBox({ id, label?, position? })": "classe (genre class) ou entité (genre er)"
   "insertMember(boxId, member, index?)": ""
@@ -228,6 +228,8 @@ codes_erreur:
   PLANTUML_UNSUPPORTED: avertissement — construction PlantUML ignorée lors d'un import
   REFERENCE_UNRESOLVED: avertissement — le contenu référencé d'une boîte n'a pas pu être résolu (résolveur absent, rejet, schéma illisible) ; la boîte reste en en-tête seul, le chargement n'échoue jamais pour ça
   REFERENCE_LOCKED: le contenu d'une boîte marquée contenu reference appartient au schéma référencé — insertMember sur la boîte, retrait ou modification d'un membre résolu refusés (libellé, position, description, proprietes_exclues et sélection restent libres)
+  INVALID_NAME: nom de boîte invalide pour Mermaid (motifs du parseur ; règle de conversion d'un texte libre au README) — le libellé, lui, accepte tout
+  RENAME_BLOCKED: renommage refusé — une ligne non comprise par le parseur cite ce nom, la réécriture sans perte ne sait pas la corriger (un commentaire %% ne bloque pas)
 
 # ---------------------------------------------------------------------------
 # Comportements
@@ -249,7 +251,12 @@ comportements:
     geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien"
   membres: "double-clic sur une ligne de membre : édition sur place du texte de la ligne en syntaxe Mermaid (ex. « +String nom », « string id PK ») ; Entrée valide, Échap annule ; un bouton + en bas de la boîte sélectionnée ajoute une ligne ; Suppr sur un membre sélectionné le retire"
   placement_auto: "graphe en couches ; héritage et réalisation orientés vers le haut (genre class) ; sans chevauchement ; déterministe : le même texte donne les mêmes positions"
-  boite_a_outils: { contenu: "classe ou entité, note (class), relation", remplacement: "toolbox=none + méthodes insert*" }
+  boite_a_outils:
+    contenu: "classe ou entité, note (class seulement), relation"
+    geste: "cliquer un outil l'arme (Échap ou re-clic désarme) ; Classe/Entité et Note : le clic suivant sur le dessin pose l'élément à cet endroit (position écrite dans l'annexe), avec un nom par défaut unique (Classe1…, ENTITE1…), sélectionné, le nom (ou le texte de la note) en édition sur place ; Relation : arme le tracé — appui sur une boîte puis glisser, sans poignée ni Alt"
+    readonly: masquée
+    remplacement: "toolbox=none + méthodes insert*"
+  suppression: "Suppr ou Retour arrière sur le dessin retire la sélection (une boîte part avec ses relations et ses notes rattachées) ; inopérant en readonly ; annulable"
 
 # ---------------------------------------------------------------------------
 # Rendu

@@ -6,6 +6,33 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Boîte à outils intégrée, renommage, touche Suppr
+(fin du ticket « Ajouter et supprimer classes, entités et notes » —
+ajout mineur au contrat)
+
+- **Renommer une boîte** : `update(id, { id: nouveau })` réécrit
+  toutes les lignes qui la citent (relations, notes, membres sur une
+  ligne, annotations) et déplace ses entrées d'annexe — position et
+  référence suivent, le nom étant l'identifiant. Nom déjà pris →
+  `DUPLICATE_ID` (rien ne change) ; nom invalide → `INVALID_NAME`
+  (nouveau code) ; une ligne non comprise par le parseur qui cite le
+  nom → `RENAME_BLOCKED` (nouveau code), plutôt que casser la
+  réécriture sans perte — un commentaire `%%` ne bloque pas. Règle
+  de conversion des noms tapés documentée au README (`Mon client` →
+  `Mon_client`) ; la grille du site gagne un champ « Nom ».
+- **Boîte à outils intégrée** (`toolbox="default"`, masquable par
+  `"none"`, absente en lecture seule) : « Classe » ou « Entité »
+  selon le genre, « Note » (class seulement), « Relation ». Cliquer
+  un outil l'arme (bandeau d'aide, Échap ou re-clic désarme) : le
+  clic suivant sur le dessin pose la boîte à cet endroit, avec un
+  nom par défaut unique (`Classe1`…, `ENTITE1`…), sélectionnée et le
+  nom en édition sur place ; « Relation » arme le tracé — appui sur
+  une boîte puis glisser, sans poignée ni Alt (un simple clic
+  n'insère pas de relation réflexive).
+- **Touche Suppr** (ou Retour arrière) sur le dessin : retire la
+  sélection — une boîte part avec ses relations et ses notes
+  rattachées ; annulable ; inopérant en lecture seule.
+
 ### Outils d'objet injectés, annuler/rétablir au dessin
 (ajout mineur au contrat)
 

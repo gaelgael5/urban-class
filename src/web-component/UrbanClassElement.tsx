@@ -13,6 +13,7 @@ import {
   type ClassModel,
   type ClassRelationType,
   type ClassSource,
+  type Genre,
   type Item,
   type ItemTool,
   type Position,
@@ -27,6 +28,7 @@ import {
 import { UrbanClassDocument } from '../model/document.ts';
 import { normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
+import { sanitizeName } from '../model/names.ts';
 import {
   contentFromSchema, type ResolvedContent
 } from '../model/reference.ts';
@@ -118,6 +120,30 @@ const STYLE = `
   opacity: 0.4;
   cursor: default;
   border-color: var(--uc-border);
+}
+.urban-class-bar button[aria-pressed="true"] {
+  border-color: var(--uc-accent);
+  color: var(--uc-accent);
+  background: color-mix(in srgb, var(--uc-accent) 10%, var(--uc-surface));
+}
+.urban-class-toolbox {
+  display: flex;
+  gap: 4px;
+  margin-right: 8px;
+}
+.urban-class-insert-hint {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 5px 10px;
+  background: var(--uc-accent);
+  color: var(--uc-surface);
+  border-radius: 4px;
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
 }
 .urban-class-zoom-level {
   font-size: 12px;
@@ -239,10 +265,12 @@ interface SourceError {
   line?: number;
 }
 
-/** Éditeur sur place (double-clic) : libellé d'une boîte ou texte
- * d'une note, positionné sur le dessin aux coordonnées écran. */
+/** Éditeur sur place : libellé d'une boîte, texte d'une note
+ * (double-clic) ou nom d'une boîte posée depuis la boîte à outils,
+ * positionné sur le dessin aux coordonnées écran. */
 interface InlineEditView {
   id: string;
+  target: 'label' | 'name' | 'text';
   value: string;
   x: number;
   y: number;
@@ -270,6 +298,17 @@ interface ToolsPanelView {
   tools: ItemTool[];
 }
 
+/** Outil de la boîte à outils intégrée (contrat :
+ * comportements.boite_a_outils). */
+type ToolboxTool = 'box' | 'note' | 'relation';
+
+/** La boîte à outils à dessiner (null : masquée — toolbox="none",
+ * readonly ou pas de diagramme). */
+interface ToolboxView {
+  genre: Genre;
+  armed: ToolboxTool | null;
+}
+
 interface ViewState {
   kind: 'waiting' | 'diagram' | 'source';
   svg: string;
@@ -282,6 +321,7 @@ interface ViewState {
   inline: InlineEditView | null;
   connect: ConnectView | null;
   tools: ToolsPanelView | null;
+  toolbox: ToolboxView | null;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -303,12 +343,16 @@ interface ViewProps {
   onTool: (name: string, id: string) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onToolboxAction: (tool: ToolboxTool) => void;
+  onPlace: (event: React.MouseEvent) => void;
+  onDeleteSelection: () => void;
 }
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
   onInlineCommit, onInlineCancel, onConnectDown, onConnectMove,
-  onConnectUp, onConnectCancel, onToolsToggle, onTool, onUndo, onRedo
+  onConnectUp, onConnectCancel, onToolsToggle, onTool, onUndo, onRedo,
+  onToolboxAction, onPlace, onDeleteSelection
 }: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -347,9 +391,37 @@ function View({
     );
   }
   const tools = state.tools;
+  const toolbox = state.toolbox;
+  const armed = toolbox?.armed ?? null;
   return (
     <div className="urban-class-root">
       <div className="urban-class-bar">
+        {toolbox !== null && (
+          <div className="urban-class-toolbox" aria-label="Boîte à outils">
+            <button type="button"
+              aria-pressed={armed === 'box'}
+              title={`Poser une ${ toolbox.genre === 'class'
+                ? 'classe' : 'entité' } au prochain clic (Échap : annuler)`}
+              onClick={() => onToolboxAction('box')}>
+              {toolbox.genre === 'class' ? 'Classe' : 'Entité'}
+            </button>
+            {toolbox.genre === 'class' && (
+              <button type="button"
+                aria-pressed={armed === 'note'}
+                title="Poser une note au prochain clic (Échap : annuler)"
+                onClick={() => onToolboxAction('note')}>
+                Note
+              </button>
+            )}
+            <button type="button"
+              aria-pressed={armed === 'relation'}
+              title={'Tracer une relation : appuyez sur une boîte et'
+                + ' glissez vers une autre (Échap : annuler)'}
+              onClick={() => onToolboxAction('relation')}>
+              Relation
+            </button>
+          </div>
+        )}
         <button type="button" title="Annuler (Ctrl+Z)"
           disabled={!state.canUndo || state.readOnly}
           onClick={onUndo}>↶</button>
@@ -387,6 +459,12 @@ function View({
             onEscape();
             return;
           }
+          if ((event.key === 'Delete' || event.key === 'Backspace')
+            && !state.readOnly) {
+            event.preventDefault();
+            onDeleteSelection();
+            return;
+          }
           if ((event.ctrlKey || event.metaKey) && !state.readOnly) {
             const key = event.key.toLowerCase();
             if (key === 'z') {
@@ -413,6 +491,10 @@ function View({
             onToolsToggle(toggle.getAttribute('data-tools-for') ?? '');
             return;
           }
+          if (armed === 'box' || armed === 'note') {
+            onPlace(event);
+            return;
+          }
           const hit = (event.target as Element)
             .closest?.('[data-item-id]');
           onPick(hit?.getAttribute('data-item-id') ?? null,
@@ -426,7 +508,7 @@ function View({
       >
         {state.inline !== null && (
           <input
-            key={state.inline.id}
+            key={`${ state.inline.id }:${ state.inline.target }`}
             className="urban-class-inline"
             defaultValue={state.inline.value}
             aria-label="Édition sur place"
@@ -458,6 +540,19 @@ function View({
             }}
             onBlur={(event) => onInlineCommit(event.target.value)}
           />
+        )}
+        {armed !== null && (
+          <div className="urban-class-insert-hint">
+            {armed === 'relation'
+              ? 'Appuyez sur une boîte et glissez vers une autre'
+                + ' — Échap : annuler'
+              : `Cliquez dans le dessin pour poser ${
+                armed === 'note'
+                  ? 'la note'
+                  : toolbox!.genre === 'class'
+                    ? 'la classe'
+                    : 'l’entité' } — Échap : annuler`}
+          </div>
         )}
         {tools !== null && (
           <div
@@ -553,9 +648,10 @@ export class UrbanClassElement extends HTMLElement {
   #zoomMode: ZoomMode = 'fit-all';
   #layout: Layout | null = null;
   #selection: string[] = [];
-  /** Édition sur place en cours (double-clic) : id de la boîte dont
-   * on édite le libellé, ou de la note dont on édite le texte. */
-  #inline: { id: string } | null = null;
+  /** Édition sur place en cours : libellé ou nom d'une boîte, ou
+   * texte d'une note. */
+  #inline: { id: string; target: 'label' | 'name' | 'text' } | null
+    = null;
   /** Tracé de relation en cours (poignée ou Alt+appui), en
    * coordonnées diagramme (indépendantes du zoom). */
   #connect: {
@@ -564,6 +660,8 @@ export class UrbanClassElement extends HTMLElement {
     start: Position;
     at: Position;
     moved: boolean;
+    /** true : tracé démarré par l'outil « Relation » armé. */
+    armed?: boolean;
   } | null = null;
   /** Le clic qui suit un tracé ne doit pas toucher la sélection. */
   #suppressClick = false;
@@ -571,6 +669,9 @@ export class UrbanClassElement extends HTMLElement {
   #itemTools: ItemTool[] = [];
   /** Panneau d'outils ouvert : id de la boîte, ou null (fermé). */
   #tools: { id: string } | null = null;
+  /** Outil de la boîte à outils intégrée armé (le prochain geste sur
+   * le dessin l'applique), ou null. */
+  #armed: ToolboxTool | null = null;
   /** Délégué de résolution des boîtes `contenu: reference`. */
   #schemaResolver: SchemaResolverDelegate | null = null;
   /** Contenu résolu, par id de boîte (jamais écrit sur le disque). */
@@ -776,6 +877,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#inline = null;
     this.#connect = null;
     this.#tools = null;
+    this.#armed = null;
     this.#hasSource = true;
     this.#text = source.mermaid;
 
@@ -1112,6 +1214,7 @@ export class UrbanClassElement extends HTMLElement {
         inline: null,
         connect: null,
         tools: null,
+        toolbox: null,
         canUndo: false,
         canRedo: false
       };
@@ -1128,6 +1231,7 @@ export class UrbanClassElement extends HTMLElement {
         inline: null,
         connect: null,
         tools: null,
+        toolbox: null,
         canUndo: false,
         canRedo: false
       };
@@ -1151,6 +1255,10 @@ export class UrbanClassElement extends HTMLElement {
         inline: this.#inlineView(layout, model),
         connect: this.#connectView(),
         tools: this.#toolsView(layout),
+        toolbox: model !== null && !this.readonly
+          && this.toolbox === 'default'
+          ? { genre: model.genre, armed: this.#armed }
+          : null,
         canUndo: this.canUndo,
         canRedo: this.canRedo
       };
@@ -1173,6 +1281,9 @@ export class UrbanClassElement extends HTMLElement {
         onTool={(name, id) => this.#runTool(name, id)}
         onUndo={() => this.undo()}
         onRedo={() => this.redo()}
+        onToolboxAction={(tool) => this.#toolboxAction(tool)}
+        onPlace={(event) => this.#place(event)}
+        onDeleteSelection={() => this.#deleteSelection()}
       />
     );
   }
@@ -1198,6 +1309,7 @@ export class UrbanClassElement extends HTMLElement {
     const zoom = this.#zoom;
     const base = {
       id: editing.id,
+      target: editing.target,
       x: target.rect.x * zoom,
       y: target.rect.y * zoom,
       width: Math.max(90, target.rect.width * zoom)
@@ -1212,7 +1324,7 @@ export class UrbanClassElement extends HTMLElement {
       }
       : {
         ...base,
-        value: box!.label,
+        value: editing.target === 'name' ? box!.id : box!.label,
         height: target.headerHeight * zoom,
         fontSize: NAME_FONT_SIZE * zoom,
         bold: true
@@ -1228,12 +1340,12 @@ export class UrbanClassElement extends HTMLElement {
       return;
     }
     const model = this.#doc.getModel();
-    const editable = model.boxes.some((box) => box.id === id)
-      || model.notes.some((note) => note.id === id);
-    if (!editable) {
+    const isBox = model.boxes.some((box) => box.id === id);
+    const isNote = model.notes.some((note) => note.id === id);
+    if (!isBox && !isNote) {
       return;
     }
-    this.#inline = { id };
+    this.#inline = { id, target: isNote ? 'text' : 'label' };
     this.#render();
   }
 
@@ -1254,11 +1366,22 @@ export class UrbanClassElement extends HTMLElement {
     const note = model?.notes.find(
       (candidate) => candidate.id === editing.id);
     try {
-      if (note !== undefined && value !== note.text) {
+      if (editing.target === 'text' && note !== undefined
+        && value !== note.text) {
         this.update(editing.id, { text: value });
         return;
       }
-      if (box !== undefined) {
+      if (editing.target === 'name' && box !== undefined) {
+        // nom tapé converti selon la règle du README ; vide ou
+        // inchangé : rien ; pris → DUPLICATE_ID (message, rien ne
+        // change)
+        const name = sanitizeName(model!.genre, value);
+        if (name !== null && name !== box.id) {
+          this.update(editing.id, { id: name });
+          return;
+        }
+      }
+      if (editing.target === 'label' && box !== undefined) {
         const next = value.trim();
         const display = next === '' || next === box.id ? box.id : next;
         if (display !== box.label) {
@@ -1317,9 +1440,10 @@ export class UrbanClassElement extends HTMLElement {
       return;
     }
     const target = event.target as Element;
+    const armed = this.#armed === 'relation';
     let from = target.closest?.('.uc-handle')
       ?.getAttribute('data-connect-from') ?? null;
-    if (from === null && event.altKey) {
+    if (from === null && (event.altKey || armed)) {
       const hit = target.closest?.('[data-item-id]');
       const id = hit?.getAttribute('data-item-id') ?? null;
       from = id === null ? null : this.#boxOf(id);
@@ -1340,7 +1464,8 @@ export class UrbanClassElement extends HTMLElement {
       // arrivent quand même par bouillonnement
     }
     this.#connect = {
-      from, pointerId: event.pointerId, start: at, at, moved: false
+      from, pointerId: event.pointerId, start: at, at, moved: false,
+      armed
     };
     this.#render();
   }
@@ -1382,8 +1507,15 @@ export class UrbanClassElement extends HTMLElement {
       : hit.getAttribute('data-connect-from')
         ?? hit.getAttribute('data-item-id');
     const to = id === null ? null : this.#boxOf(id);
+    if (connect.armed === true) {
+      this.#armed = null;
+    }
     this.#render();
-    if (to !== null) {
+    // outil « Relation » armé : un simple clic sur une boîte (sans
+    // glisser) n'insère pas de relation réflexive
+    const stillClick = connect.armed === true && !connect.moved
+      && to === connect.from;
+    if (to !== null && !stillClick) {
       this.#finishConnect(connect.from, to);
     }
   }
@@ -1392,13 +1524,17 @@ export class UrbanClassElement extends HTMLElement {
     if (this.#connect === null) {
       return;
     }
+    if (this.#connect.armed === true) {
+      this.#armed = null;
+    }
     this.#connect = null;
     this.#suppressClick = true;
     this.#render();
   }
 
   /** Échap : referme le panneau d'outils, sinon abandonne le tracé
-   * en cours, sinon vide la sélection. */
+   * en cours, sinon désarme la boîte à outils, sinon vide la
+   * sélection. */
   #onEscape(): void {
     if (this.#tools !== null) {
       this.#tools = null;
@@ -1407,6 +1543,11 @@ export class UrbanClassElement extends HTMLElement {
     }
     if (this.#connect !== null) {
       this.#connectCancel();
+      return;
+    }
+    if (this.#armed !== null) {
+      this.#armed = null;
+      this.#render();
       return;
     }
     this.#clearSelection();
@@ -1498,6 +1639,91 @@ export class UrbanClassElement extends HTMLElement {
       bubbles: true,
       composed: true
     }));
+  }
+
+  // -------------------------------------------------------------------
+  // Boîte à outils intégrée (contrat : comportements.boite_a_outils)
+  // -------------------------------------------------------------------
+
+  /** Clic sur un outil de la boîte à outils : l'arme (le prochain
+   * geste sur le dessin l'applique) ou le désarme. */
+  #toolboxAction(tool: ToolboxTool): void {
+    if (this.readonly || this.#doc === null) {
+      return;
+    }
+    this.#armed = this.#armed === tool ? null : tool;
+    this.#render();
+  }
+
+  /** Clic sur le dessin avec un outil armé : pose la boîte ou la
+   * note à cet endroit (position écrite dans l'annexe), la
+   * sélectionne, et passe son nom (ou son texte) en édition sur
+   * place. */
+  #place(event: React.MouseEvent): void {
+    const tool = this.#armed;
+    this.#armed = null;
+    const at = this.#diagramPoint(event);
+    if (tool === null || at === null || this.#doc === null
+      || this.readonly) {
+      this.#render();
+      return;
+    }
+    try {
+      if (tool === 'note') {
+        const id = this.insertNote({ text: 'Note', position: at });
+        this.#setSelection([ id ], { emit: true });
+        this.#inline = { id, target: 'text' };
+      } else {
+        const id = this.insertBox({
+          id: this.#defaultBoxName(), position: at
+        });
+        this.#setSelection([ id ], { emit: true });
+        this.#inline = { id, target: 'name' };
+      }
+      this.#render();
+    } catch (error) {
+      this.#render();
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  /** Nom par défaut unique : Classe1, Classe2… (genre class),
+   * ENTITE1… (genre er) — deux boîtes de même nom fusionneraient
+   * dans Mermaid. */
+  #defaultBoxName(): string {
+    const base = this.#doc!.genre === 'class' ? 'Classe' : 'ENTITE';
+    const taken = new Set(
+      this.#doc!.getModel().boxes.map((box) => box.id));
+    let rank = 1;
+    while (taken.has(`${ base }${ rank }`)) {
+      rank++;
+    }
+    return `${ base }${ rank }`;
+  }
+
+  /** Suppr ou Retour arrière : retire la sélection (une boîte part
+   * avec ses relations et ses notes rattachées). */
+  #deleteSelection(): void {
+    if (this.readonly || this.#selection.length === 0) {
+      return;
+    }
+    try {
+      this.remove([ ...this.#selection ]);
+    } catch (error) {
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
   }
 
   /** Le panneau d'outils ouvert, aux coordonnées écran (zoom), à
@@ -1737,7 +1963,7 @@ export class UrbanClassElement extends HTMLElement {
         throw new UrbanClassError(
           'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
       }
-      const { label, text, extend, position, ...rest } = patch;
+      const { id: nextId, label, text, extend, position, ...rest } = patch;
       void rest;
       if (typeof label === 'string') {
         if (item.kind === 'relation') {
@@ -1760,8 +1986,44 @@ export class UrbanClassElement extends HTMLElement {
           doc.setPosition(id, this.#snap({ x: at.x, y: at.y }));
         }
       }
+      // en dernier : les autres champs du patch visent l'ancien nom
+      if (typeof nextId === 'string'
+        && (item.kind === 'class' || item.kind === 'entity')) {
+        doc.rename(id, nextId);
+        this.#afterRename(id, nextId);
+      }
       doc.touch();
     });
+  }
+
+  /** Après un renommage : la sélection, l'édition sur place, le
+   * panneau d'outils et le contenu résolu suivent le nouveau nom. */
+  #afterRename(oldId: string, newId: string): void {
+    const moved = (id: string): string => id === oldId
+      ? newId
+      : id.startsWith(`${ oldId }#`)
+        ? `${ newId }${ id.slice(oldId.length) }`
+        : id;
+    this.#selection = this.#selection.map(moved);
+    if (this.#inline !== null) {
+      this.#inline = { ...this.#inline, id: moved(this.#inline.id) };
+    }
+    if (this.#tools !== null) {
+      this.#tools = { id: moved(this.#tools.id) };
+    }
+    const resolved = this.#resolved.get(oldId);
+    if (resolved !== undefined) {
+      this.#resolved.delete(oldId);
+      this.#resolved.set(newId, {
+        ...resolved,
+        members: resolved.members.map((member) => ({
+          ...member, id: moved(member.id)
+        })),
+        attributes: resolved.attributes.map((attribute) => ({
+          ...attribute, id: moved(attribute.id)
+        }))
+      });
+    }
   }
 
   /** Écrit l'entrée d'annexe du diagramme entier. */

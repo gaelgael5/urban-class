@@ -66,6 +66,20 @@ La réécriture est **sans perte** : commentaires, ordre, indentation
 et lignes inconnues du texte d'origine sont conservés ; seules les
 lignes modifiées changent.
 
+### Noms de boîtes
+
+Le nom d'une boîte est son identifiant Mermaid : il accepte lettres,
+chiffres, `_` et `.` (genre `class`), ou lettres, chiffres, `_` et
+`-` (genre `er`). Le libellé affiché, lui, accepte tout
+(`class X["Libellé"]`). Un texte libre tapé comme nom (édition sur
+place, grille) est converti : chaque séquence de caractères invalides
+devient un `_`, et les `_` en bordure sont retirés — `Mon client` →
+`Mon_client`. Un nom vide ou déjà pris est refusé. Renommer une boîte
+réécrit toutes les lignes qui la citent et déplace ses entrées
+d'annexe ; si une ligne non comprise par le parseur cite le nom
+(ex. `style`), le renommage est refusé (`RENAME_BLOCKED`) plutôt que
+de casser le document.
+
 ## Développement
 
 ```bash

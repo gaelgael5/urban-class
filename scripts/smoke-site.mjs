@@ -109,8 +109,17 @@ server.listen(0, async () => {
     check('cliquer une boîte ouvre l’onglet Propriétés',
       (await visiblePanels()).join(',') === 'proprietes');
     const grille = await textOf('grille');
+    // le nom est désormais un champ éditable : sa valeur n'est pas
+    // dans le textContent
+    const nomValue = await page.evaluate(() => {
+      const label = [ ...document.querySelectorAll('#grille label') ]
+        .find((candidate) => candidate.textContent === 'Nom');
+      return label === undefined
+        ? ''
+        : document.getElementById(label.htmlFor).value;
+    });
     check('la grille montre l’élément cliqué (Classe, Client)',
-      grille.includes('Classe') && grille.includes('Client'));
+      grille.includes('Classe') && nomValue === 'Client');
     const highlighted = await page.evaluate(() =>
       document.getElementById('editeur').shadowRoot
         .querySelectorAll('[data-selected]').length);
@@ -340,6 +349,74 @@ server.listen(0, async () => {
       annexeRefs.includes('references')
       && annexeRefs.includes('DOM-COMMANDE')
       && annexeRefs.includes('domaine'));
+
+    // boîte à outils intégrée : armer « Entité », poser au clic, le
+    // nom par défaut passe en édition sur place, le valider renomme
+    await page.click('.urban-class-toolbox button:has-text("Entité")');
+    await page.waitForSelector('.urban-class-insert-hint');
+    await page.evaluate(() => {
+      const scroll = document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-scroll');
+      const rect = scroll.getBoundingClientRect();
+      scroll.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        clientX: rect.left + 40,
+        clientY: rect.bottom - 40
+      }));
+    });
+    await page.waitForSelector('.urban-class-inline');
+    check('la palette intégrée pose ENTITE1 au clic, nom en édition'
+      + ' sur place',
+      (await textOf('source-mermaid')).includes('ENTITE1'));
+    await page.fill('.urban-class-inline', 'PAYS');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('PAYS'));
+    check('valider le nom renomme la boîte posée (ENTITE1 → PAYS)',
+      !(await textOf('source-mermaid')).includes('ENTITE1'));
+
+    // touche Suppr : la boîte sélectionnée part
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="PAYS"]') !== null);
+    await page.evaluate(() => {
+      const root = document.getElementById('editeur').shadowRoot;
+      root.querySelector('[data-item-id="PAYS"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      root.querySelector('.urban-class-scroll')
+        .dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Delete', bubbles: true
+        }));
+    });
+    await page.waitForFunction(() =>
+      !(document.getElementById('source-mermaid')?.textContent ?? 'x')
+        .includes('PAYS'));
+    check('Suppr retire la boîte sélectionnée', true);
+
+    // renommer par la grille : toutes les relations suivent
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="CLIENT"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await page.waitForFunction(() => [ ...document
+      .querySelectorAll('#grille label') ]
+      .some((label) => label.textContent === 'Nom'));
+    await page.evaluate(() => {
+      const label = [ ...document.querySelectorAll('#grille label') ]
+        .find((candidate) => candidate.textContent === 'Nom');
+      const input = document.getElementById(label.htmlFor);
+      input.value = 'ACHETEUR';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('ACHETEUR ||--o{ COMMANDE : passe'));
+    check('renommer dans la grille réécrit les relations'
+      + ' (CLIENT → ACHETEUR)',
+      (await textOf('source-mermaid'))
+        .includes('PRODUIT }o--|| ACHETEUR : "vendu à"'));
 
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {
