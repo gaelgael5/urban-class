@@ -83,6 +83,21 @@ server.listen(0, async () => {
       modele.includes('"genre": "class"')
       && modele.includes('"boxes"'));
 
+    // les onglets basculent bien l'affichage (un seul panneau visible)
+    const visiblePanels = () => page.evaluate(() =>
+      [ ...document.querySelectorAll('[data-panneau]') ]
+        .filter((panel) => panel.getBoundingClientRect().height > 0)
+        .map((panel) => panel.dataset.panneau));
+    check('au chargement, seul le panneau Mermaid est visible',
+      (await visiblePanels()).join(',') === 'mermaid');
+    await page.click('[data-onglet="annexe"]');
+    check('cliquer l’onglet Annexe affiche le panneau Annexe seul',
+      (await visiblePanels()).join(',') === 'annexe');
+    await page.click('[data-onglet="modele"]');
+    check('cliquer l’onglet Modèle affiche le panneau Modèle seul',
+      (await visiblePanels()).join(',') === 'modele');
+    await page.click('[data-onglet="mermaid"]');
+
     // exemple entité-relation
     await page.click('[data-exemple="datasets"]');
     await page.waitForFunction(() =>

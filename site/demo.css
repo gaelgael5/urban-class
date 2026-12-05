@@ -173,6 +173,9 @@ button.actif {
   flex-direction: column;
 }
 
+/* display:flex l'emporterait sur l'attribut hidden (règle UA) */
+.onglet[hidden] { display: none; }
+
 .legende {
   color: var(--estompe);
   font-size: 12px;

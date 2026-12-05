@@ -23,6 +23,13 @@ une rupture du contrat est une version majeure).
   `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
   exécute les deux (`URBAN_CLASS_TS_MODELS`).
 
+### Site de démonstration : onglets réparés
+
+- Les onglets Mermaid / Annexe / Modèle ne basculaient pas :
+  `display: flex` des panneaux l'emportait sur l'attribut `hidden`.
+  Corrigé (`.onglet[hidden]`), et le smoke test du site vérifie
+  désormais qu'un seul panneau est visible et que le clic bascule.
+
 ### Site de démonstration : barre de séparation
 
 - Une barre verticale entre le composant et le panneau
