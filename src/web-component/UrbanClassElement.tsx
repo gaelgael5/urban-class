@@ -1,59 +1,263 @@
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-/**
- * `<urban-class>` — éditeur de diagrammes de classes et
- * entité-relation stockés en Mermaid pur (`.mmd`) plus une annexe
- * `.extend.yaml`.
- *
- * La surface publique est figée par `docs/contrat.yaml`. À ce stade
- * (ticket « Squelette du dépôt »), l'élément n'affiche qu'un texte
- * d'attente : le rendu arrive avec le ticket « Rendu SVG du
- * diagramme de classes ».
- */
+import {
+  CHANGE_EVENT,
+  HISTORY_EVENT,
+  ZOOM_EVENT,
+  type ClassExtend,
+  type ClassModel,
+  type ClassSource,
+  type Item,
+  type Position,
+  type ZoomMode
+} from '../contract/types.ts';
+import {
+  ERROR_EVENT,
+  UrbanClassError,
+  type ErrorDetail
+} from '../errors.ts';
+import { UrbanClassDocument } from '../model/document.ts';
+import { normalizeExtend } from '../model/extend.ts';
+import { parseDiagram } from '../model/parse.ts';
+import { layoutDiagram, type Layout } from '../render/layout.ts';
+import { createMeasurer } from '../render/measure.ts';
+import {
+  livePalette, resolvedPalette
+} from '../render/palette.ts';
+import { renderDiagram, standaloneSvg } from '../render/svg.ts';
+
+/** Délai avant d'appliquer le texte tapé dans la vue source. */
+const APPLY_DELAY_MS = 200;
+
+/** Une frappe dans la vue source à moins de ce délai (ms) de la
+ * précédente prolonge la même action d'historique. */
+const SOURCE_BURST_MS = 1500;
+
+/** Zoom : bornes et paliers (contrat : proprietes.zoom). */
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 4;
+const ZOOM_LEVELS = [ 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4 ];
+
+/** Profondeur d'historique par défaut (contrat : undoDepth). */
+const DEFAULT_UNDO_DEPTH = 100;
+
+/** Pas d'aimantation par défaut (contrat : proprietes.grid). */
+const DEFAULT_GRID = 8;
 
 const STYLE = `
 :host, .urban-class-root {
   display: block;
   height: 100%;
 }
-.urban-class-waiting {
+.urban-class-root {
+  --uc-font: var(--urban-class-font-family,
+    system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+  --uc-mono: var(--urban-class-font-family-mono,
+    ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
+  --uc-text: var(--urban-class-text, #13232e);
+  --uc-muted: var(--urban-class-muted, #64727b);
+  --uc-accent: var(--urban-class-accent, #0f5c55);
+  --uc-surface: var(--urban-class-surface, #ffffff);
+  --uc-border: var(--urban-class-border, #b9c7cc);
+  display: flex;
+  flex-direction: column;
+  font-family: var(--uc-font);
+  color: var(--uc-text);
+  background: var(--uc-surface);
+  min-height: 120px;
+}
+.urban-class-waiting, .urban-class-empty {
   display: flex;
   flex-direction: column;
   gap: 8px;
   align-items: center;
   justify-content: center;
-  min-height: 120px;
-  height: 100%;
-  font-family: var(--urban-class-font-family,
-    system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
-  color: var(--urban-class-muted, #64727b);
+  flex: 1;
+  color: var(--uc-muted);
   text-align: center;
   padding: 16px;
   box-sizing: border-box;
 }
-.urban-class-waiting strong {
-  color: var(--urban-class-text, #13232e);
+.urban-class-waiting strong { color: var(--uc-text); }
+.urban-class-waiting code, .urban-class-empty code {
+  font-family: var(--uc-mono);
 }
-.urban-class-waiting code {
-  font-family: var(--urban-class-font-family-mono,
-    ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
+.urban-class-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--uc-border);
+  flex: none;
+}
+.urban-class-bar button {
+  font: inherit;
+  font-size: 12px;
+  padding: 1px 7px;
+  border: 1px solid var(--uc-border);
+  border-radius: 3px;
+  background: var(--uc-surface);
+  color: var(--uc-text);
+  cursor: pointer;
+}
+.urban-class-bar button:hover { border-color: var(--uc-accent); }
+.urban-class-zoom-level {
+  font-size: 12px;
+  color: var(--uc-muted);
+  min-width: 42px;
+  text-align: center;
+}
+.urban-class-error {
+  flex: none;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: #9c2b2b;
+  border-bottom: 1px solid var(--uc-border);
+  background: color-mix(in srgb, #9c2b2b 6%, var(--uc-surface));
+}
+.urban-class-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.urban-class-diagram { line-height: 0; }
+.urban-class-source {
+  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 10px;
+  font-family: var(--uc-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--uc-text);
+  background: var(--uc-surface);
+  white-space: pre;
 }
 `;
 
-function Waiting(): React.JSX.Element {
+interface SourceError {
+  code: string;
+  message: string;
+  line?: number;
+}
+
+interface ViewState {
+  kind: 'waiting' | 'diagram' | 'source';
+  svg: string;
+  svgWidth: number;
+  svgHeight: number;
+  zoom: number;
+  sourceText: string;
+  sourceError: SourceError | null;
+  readOnly: boolean;
+}
+
+interface ViewProps {
+  state: ViewState;
+  onSourceInput: (text: string) => void;
+  onZoom: (action: 'in' | 'out' | '100' | 'fit-width' | 'fit-all') => void;
+}
+
+function View({ state, onSourceInput, onZoom }: ViewProps):
+  React.JSX.Element {
+  if (state.kind === 'waiting') {
+    return (
+      <div className="urban-class-root">
+        <div className="urban-class-waiting">
+          <strong>&lt;urban-class&gt;</strong>
+          <span>
+            Éditeur de diagrammes de classes et entité-relation —
+            chargez un diagramme avec
+            <code> setSource(&#123; mermaid &#125;)</code>.
+          </span>
+        </div>
+      </div>
+    );
+  }
+  if (state.kind === 'source') {
+    return (
+      <div className="urban-class-root">
+        {state.sourceError !== null && (
+          <div className="urban-class-error">
+            {state.sourceError.code}
+            {state.sourceError.line !== undefined
+              && ` (ligne ${ state.sourceError.line })`}
+            {' : '}
+            {state.sourceError.message}
+          </div>
+        )}
+        <textarea
+          className="urban-class-source"
+          value={state.sourceText}
+          readOnly={state.readOnly}
+          spellCheck={false}
+          onChange={(event) => onSourceInput(event.target.value)}
+        />
+      </div>
+    );
+  }
   return (
-    <div className="urban-class-waiting">
-      <strong>&lt;urban-class&gt;</strong>
-      <span>
-        Éditeur de diagrammes de classes et entité-relation — chargez
-        un diagramme avec
-        <code> setSource(&#123; mermaid &#125;)</code>.
-      </span>
+    <div className="urban-class-root">
+      <div className="urban-class-bar">
+        <button type="button" title="Zoom arrière"
+          onClick={() => onZoom('out')}>−</button>
+        <span className="urban-class-zoom-level">
+          {Math.round(state.zoom * 100)}%
+        </span>
+        <button type="button" title="Zoom avant"
+          onClick={() => onZoom('in')}>+</button>
+        <button type="button" title="Taille réelle"
+          onClick={() => onZoom('100')}>100%</button>
+        <button type="button" title="Ajuster à la largeur"
+          onClick={() => onZoom('fit-width')}>Largeur</button>
+        <button type="button" title="Tout voir"
+          onClick={() => onZoom('fit-all')}>Tout</button>
+      </div>
+      {state.sourceError !== null && (
+        <div className="urban-class-error">
+          {state.sourceError.code}
+          {state.sourceError.line !== undefined
+            && ` (ligne ${ state.sourceError.line })`}
+          {' : '}
+          {state.sourceError.message}
+        </div>
+      )}
+      <div className="urban-class-scroll">
+        <div
+          className="urban-class-diagram"
+          // le SVG est produit par le composant lui-même (render/svg.ts)
+          dangerouslySetInnerHTML={{
+            __html: `<svg xmlns="http://www.w3.org/2000/svg"`
+              + ` viewBox="0 0 ${ state.svgWidth } ${ state.svgHeight }"`
+              + ` width="${ state.svgWidth * state.zoom }"`
+              + ` height="${ state.svgHeight * state.zoom }">${
+                state.svg }</svg>`
+          }}
+        />
+      </div>
     </div>
   );
 }
 
+const measure = createMeasurer();
+
+/**
+ * `<urban-class>` — éditeur de diagrammes de classes
+ * (`classDiagram`) et entité-relation (`erDiagram`) stockés en
+ * Mermaid pur plus une annexe `.extend.yaml`.
+ *
+ * La surface publique est figée par `docs/contrat.yaml`. En place
+ * (epic « Socle ») : `setSource` / `getSource` / `getModel`
+ * (réécriture sans perte), le dessin SVG maison des deux genres
+ * (placement automatique déterministe, positions de l'annexe,
+ * `getDiagramSvg`, `data-item-id` sur chaque élément), le zoom, la
+ * vue source (`view="diagram|source"`), `update(id, patch)`,
+ * `updateDiagram`, `moveTo`, `autoLayout`, l'annulation.
+ */
 export class UrbanClassElement extends HTMLElement {
   static readonly observedAttributes = [
     'view', 'readonly', 'toolbox', 'structure', 'grid', 'undo-depth',
@@ -62,6 +266,23 @@ export class UrbanClassElement extends HTMLElement {
 
   #container: HTMLDivElement;
   #root: Root | null = null;
+  #doc: UrbanClassDocument | null = null;
+  /** Texte courant, y compris invalide (jamais perdu). */
+  #text = '';
+  #hasSource = false;
+  #sourceError: SourceError | null = null;
+  #applyTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastApplyAt = 0;
+  #view: 'diagram' | 'source' = 'diagram';
+  #zoom = 1;
+  #zoomMode: ZoomMode = 'fit-all';
+  #layout: Layout | null = null;
+  #selection: string[] = [];
+  #undoStack: ClassSource[] = [];
+  #redoStack: ClassSource[] = [];
+  #snapshot: ClassSource | null = null;
+  #emittedOrphans = new Set<string>();
+  #resizeObserver: ResizeObserver | null = null;
 
   constructor() {
     super();
@@ -70,7 +291,7 @@ export class UrbanClassElement extends HTMLElement {
     style.textContent = STYLE;
     shadow.appendChild(style);
     this.#container = document.createElement('div');
-    this.#container.className = 'urban-class-root';
+    this.#container.style.height = '100%';
     shadow.appendChild(this.#container);
   }
 
@@ -78,18 +299,700 @@ export class UrbanClassElement extends HTMLElement {
     if (this.#root === null) {
       this.#root = createRoot(this.#container);
     }
+    if (this.#resizeObserver === null
+      && typeof ResizeObserver !== 'undefined') {
+      this.#resizeObserver = new ResizeObserver(() => {
+        if (this.#zoomMode !== 'fixed') {
+          this.#applyFit();
+        }
+      });
+      this.#resizeObserver.observe(this);
+    }
     this.#render();
   }
 
   disconnectedCallback(): void {
-    // le root React survit à un détachement / rattachement
+    this.#resizeObserver?.disconnect();
+    this.#resizeObserver = null;
   }
 
-  attributeChangedCallback(): void {
+  attributeChangedCallback(
+    name: string, oldValue: string | null, newValue: string | null
+  ): void {
+    if (oldValue === newValue) {
+      return;
+    }
+    if (name === 'view') {
+      this.#view = newValue === 'source' ? 'source' : 'diagram';
+    } else if (name === 'zoom' && newValue !== null) {
+      this.zoom = newValue === 'fit-width' || newValue === 'fit-all'
+        ? newValue
+        : Number(newValue);
+      return;
+    }
     this.#render();
   }
 
+  // -------------------------------------------------------------------
+  // Propriétés du contrat
+  // -------------------------------------------------------------------
+
+  get view(): 'diagram' | 'source' {
+    return this.#view;
+  }
+
+  set view(value: 'diagram' | 'source') {
+    this.#view = value === 'source' ? 'source' : 'diagram';
+    this.#render();
+  }
+
+  get readonly(): boolean {
+    return this.hasAttribute('readonly');
+  }
+
+  set readonly(value: boolean) {
+    this.toggleAttribute('readonly', value);
+  }
+
+  get toolbox(): 'default' | 'none' {
+    return this.getAttribute('toolbox') === 'none' ? 'none' : 'default';
+  }
+
+  set toolbox(value: 'default' | 'none') {
+    this.setAttribute('toolbox', value);
+  }
+
+  get structure(): 'component' | 'host' {
+    return this.getAttribute('structure') === 'host'
+      ? 'host'
+      : 'component';
+  }
+
+  set structure(value: 'component' | 'host') {
+    this.setAttribute('structure', value);
+  }
+
+  get grid(): number {
+    const raw = Number(this.getAttribute('grid'));
+    return Number.isFinite(raw) && this.hasAttribute('grid')
+      ? Math.max(0, raw)
+      : DEFAULT_GRID;
+  }
+
+  set grid(value: number) {
+    this.setAttribute('grid', String(value));
+  }
+
+  get undoDepth(): number {
+    const raw = Number(this.getAttribute('undo-depth'));
+    return Number.isFinite(raw) && this.hasAttribute('undo-depth')
+      ? Math.max(0, Math.floor(raw))
+      : DEFAULT_UNDO_DEPTH;
+  }
+
+  set undoDepth(value: number) {
+    this.setAttribute('undo-depth', String(value));
+  }
+
+  get canUndo(): boolean {
+    return this.#undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.#redoStack.length > 0;
+  }
+
+  get zoom(): number | 'fit-width' | 'fit-all' {
+    return this.#zoomMode === 'fixed'
+      ? this.#zoom
+      : this.#zoomMode;
+  }
+
+  set zoom(value: number | 'fit-width' | 'fit-all') {
+    if (value === 'fit-width' || value === 'fit-all') {
+      this.#zoomMode = value;
+      this.#applyFit();
+      return;
+    }
+    const level = Number(value);
+    if (!Number.isFinite(level)) {
+      return;
+    }
+    this.#zoomMode = 'fixed';
+    this.#setZoomLevel(level);
+  }
+
+  // -------------------------------------------------------------------
+  // Chargement et sources
+  // -------------------------------------------------------------------
+
+  /** Charge le diagramme et son annexe ; vide l'historique. */
+  setSource(source: {
+    mermaid: string;
+    extend?: ClassExtend | string | null;
+  }): void {
+    this.#undoStack = [];
+    this.#redoStack = [];
+    this.#emittedOrphans = new Set();
+    this.#hasSource = true;
+    this.#text = source.mermaid;
+
+    let extend: ClassExtend | null = null;
+    try {
+      extend = normalizeExtend(source.extend ?? null);
+    } catch (error) {
+      this.#emitError({
+        code: 'PARSE_ERROR',
+        message: `annexe illisible : ${ String(error) }`
+      });
+    }
+    this.#load(source.mermaid, extend, { emitChange: false });
+    this.#snapshot = this.#doc?.getSource() ?? null;
+    this.#emitHistory();
+  }
+
+  /** → { mermaid, extend } — réécriture sans perte. */
+  getSource(): ClassSource {
+    if (this.#doc !== null) {
+      return this.#doc.getSource();
+    }
+    return {
+      mermaid: this.#text,
+      extend: normalizeExtend(null)
+    };
+  }
+
+  getModel(): ClassModel {
+    if (this.#doc === null) {
+      throw new UrbanClassError(
+        'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+    return this.#doc.getModel();
+  }
+
+  /** Parse `text` et remplace le document ; rend true si chargé. */
+  #load(
+    text: string,
+    extend: ClassExtend | null,
+    options: { emitChange: boolean }
+  ): boolean {
+    const parsed = parseDiagram(text);
+    if (!parsed.ok) {
+      this.#sourceError = parsed.error;
+      this.#doc = null;
+      this.#layout = null;
+      this.#emitError(parsed.error as ErrorDetail);
+      this.#render();
+      return false;
+    }
+    this.#sourceError = null;
+    this.#doc = new UrbanClassDocument(parsed, extend);
+    for (const warning of parsed.warnings) {
+      this.#emitError({
+        code: 'DUPLICATE_ID',
+        message: warning.message,
+        id: warning.id,
+        line: warning.line
+      });
+    }
+    for (const orphan of this.#doc.orphanIds()) {
+      if (!this.#emittedOrphans.has(orphan)) {
+        this.#emittedOrphans.add(orphan);
+        this.#emitError({
+          code: 'ORPHAN_ITEM',
+          message: `entrée d'annexe sans élément : ${ orphan }`,
+          id: orphan
+        });
+      }
+    }
+    this.#text = text;
+    if (options.emitChange) {
+      this.#emitChange();
+    }
+    this.#render();
+    return true;
+  }
+
+  // -------------------------------------------------------------------
+  // Dessin
+  // -------------------------------------------------------------------
+
+  /** Mise en page courante (recalculée au besoin). */
+  #layoutNow(): Layout | null {
+    if (this.#doc === null) {
+      return null;
+    }
+    const model = this.#doc.getModel();
+    const positions = new Map<string, Position>();
+    for (const box of model.boxes) {
+      const position = this.#doc.positionOf(box.id);
+      if (position !== null) {
+        positions.set(box.id, position);
+      }
+    }
+    for (const note of model.notes) {
+      const position = this.#doc.positionOf(note.id);
+      if (position !== null) {
+        positions.set(note.id, position);
+      }
+    }
+    const resolved = resolvedPalette(this);
+    const { layout, computed } = layoutDiagram(
+      model, positions, measure, resolved.fontFamily,
+      resolved.fontFamilyMono);
+    for (const [ id, position ] of computed) {
+      this.#doc.rememberPosition(id, position);
+    }
+    this.#layout = layout;
+    return layout;
+  }
+
+  /** Lignes non interprétées (repère discret du dessin). */
+  #unknownCount(): number {
+    if (this.#doc === null) {
+      return 0;
+    }
+    let count = 0;
+    for (const line of this.#doc.getMermaid().split('\n')) {
+      const trimmed = line.trim();
+      if (trimmed === '' || trimmed.startsWith('%%')) {
+        continue;
+      }
+      if (/^(click|link|callback|style|classDef|cssClass)\b/.test(trimmed)
+        || trimmed.includes(':::')) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   #render(): void {
-    this.#root?.render(<Waiting />);
+    if (this.#root === null) {
+      return;
+    }
+    let state: ViewState;
+    if (!this.#hasSource) {
+      state = {
+        kind: 'waiting',
+        svg: '',
+        svgWidth: 0,
+        svgHeight: 0,
+        zoom: this.#zoom,
+        sourceText: '',
+        sourceError: null,
+        readOnly: this.readonly
+      };
+    } else if (this.#view === 'source') {
+      state = {
+        kind: 'source',
+        svg: '',
+        svgWidth: 0,
+        svgHeight: 0,
+        zoom: this.#zoom,
+        sourceText: this.#pendingText ?? this.#currentText(),
+        sourceError: this.#sourceError,
+        readOnly: this.readonly
+      };
+    } else {
+      const layout = this.#layoutNow();
+      const model = this.#doc?.getModel() ?? null;
+      state = {
+        kind: 'diagram',
+        svg: layout !== null && model !== null
+          ? renderDiagram(model, layout, livePalette(),
+            this.#unknownCount())
+          : '',
+        svgWidth: layout?.width ?? 0,
+        svgHeight: layout?.height ?? 0,
+        zoom: this.#zoom,
+        sourceText: '',
+        sourceError: this.#sourceError,
+        readOnly: this.readonly
+      };
+    }
+    this.#root.render(
+      <View
+        state={state}
+        onSourceInput={(text) => this.#onSourceInput(text)}
+        onZoom={(action) => this.#onZoomAction(action)}
+      />
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // Vue source
+  // -------------------------------------------------------------------
+
+  /** Texte tapé non encore appliqué (possiblement invalide). */
+  #pendingText: string | null = null;
+
+  #currentText(): string {
+    return this.#doc !== null ? this.#doc.getMermaid() : this.#text;
+  }
+
+  #onSourceInput(text: string): void {
+    if (this.readonly) {
+      return;
+    }
+    this.#pendingText = text;
+    this.#render();
+    if (this.#applyTimer !== null) {
+      clearTimeout(this.#applyTimer);
+    }
+    this.#applyTimer = setTimeout(() => {
+      this.#applyTimer = null;
+      this.#applySource();
+    }, APPLY_DELAY_MS);
+  }
+
+  #applySource(): void {
+    if (this.#pendingText === null) {
+      return;
+    }
+    const text = this.#pendingText;
+    const now = Date.now();
+    const burst = now - this.#lastApplyAt < SOURCE_BURST_MS;
+    this.#lastApplyAt = now;
+
+    const extend = this.#doc?.getExtend() ?? null;
+    const before = this.#snapshot;
+    const parsed = parseDiagram(text);
+    if (!parsed.ok) {
+      this.#text = text;
+      this.#sourceError = parsed.error;
+      this.#emitError(parsed.error as ErrorDetail);
+      this.#render();
+      return;
+    }
+    if (!burst && before !== null) {
+      this.#pushUndo(before);
+    }
+    this.#pendingText = text;
+    this.#sourceError = null;
+    this.#doc = new UrbanClassDocument(parsed, extend);
+    this.#text = text;
+    this.#snapshot = this.#doc.getSource();
+    this.#emitChange();
+    this.#render();
+  }
+
+  // -------------------------------------------------------------------
+  // Historique
+  // -------------------------------------------------------------------
+
+  #pushUndo(state: ClassSource): void {
+    this.#undoStack.push(state);
+    const depth = this.undoDepth;
+    while (this.#undoStack.length > depth) {
+      this.#undoStack.shift();
+    }
+    this.#redoStack = [];
+    this.#emitHistory();
+  }
+
+  /** Encadre une modification : readonly, instantané, événements. */
+  #modify(action: () => void): void {
+    if (this.readonly) {
+      throw new UrbanClassError(
+        'READONLY', 'le composant est en lecture seule');
+    }
+    if (this.#doc === null) {
+      throw new UrbanClassError(
+        'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+    const before = this.#doc.getSource();
+    action();
+    this.#pushUndo(before);
+    this.#pendingText = null;
+    this.#snapshot = this.#doc.getSource();
+    this.#emitChange();
+    this.#render();
+  }
+
+  #restore(state: ClassSource): void {
+    const parsed = parseDiagram(state.mermaid);
+    if (!parsed.ok) {
+      return;
+    }
+    this.#doc = new UrbanClassDocument(parsed, state.extend);
+    this.#text = state.mermaid;
+    this.#pendingText = null;
+    this.#sourceError = null;
+    this.#snapshot = this.#doc.getSource();
+    this.#emitChange();
+    this.#emitHistory();
+    this.#render();
+  }
+
+  undo(): void {
+    const state = this.#undoStack.pop();
+    if (state === undefined || this.#snapshot === null) {
+      return;
+    }
+    this.#redoStack.push(this.#snapshot);
+    this.#restore(state);
+  }
+
+  redo(): void {
+    const state = this.#redoStack.pop();
+    if (state === undefined || this.#snapshot === null) {
+      return;
+    }
+    this.#undoStack.push(this.#snapshot);
+    this.#restore(state);
+  }
+
+  // -------------------------------------------------------------------
+  // Zoom
+  // -------------------------------------------------------------------
+
+  #setZoomLevel(level: number): void {
+    const bounded = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, level));
+    this.#zoom = bounded;
+    this.#emitZoom();
+    this.#render();
+  }
+
+  zoomIn(): void {
+    this.#zoomMode = 'fixed';
+    const next = ZOOM_LEVELS.find((level) => level > this.#zoom + 1e-9);
+    this.#setZoomLevel(next ?? ZOOM_MAX);
+  }
+
+  zoomOut(): void {
+    this.#zoomMode = 'fixed';
+    const smaller = [ ...ZOOM_LEVELS ].reverse()
+      .find((level) => level < this.#zoom - 1e-9);
+    this.#setZoomLevel(smaller ?? ZOOM_MIN);
+  }
+
+  zoomTo(level: number): void {
+    this.#zoomMode = 'fixed';
+    this.#setZoomLevel(level);
+  }
+
+  fit(mode: 'width' | 'all' | 'fit-width' | 'fit-all'): void {
+    this.#zoomMode = mode === 'width' || mode === 'fit-width'
+      ? 'fit-width'
+      : 'fit-all';
+    this.#applyFit();
+  }
+
+  #applyFit(): void {
+    const layout = this.#layout ?? this.#layoutNow();
+    if (layout === null || layout.width === 0) {
+      this.#render();
+      return;
+    }
+    const scroller = this.shadowRoot
+      ?.querySelector('.urban-class-scroll');
+    const width = scroller?.clientWidth
+      ?? this.clientWidth ?? layout.width;
+    const height = scroller?.clientHeight
+      ?? this.clientHeight ?? layout.height;
+    const scale = this.#zoomMode === 'fit-width'
+      ? width / layout.width
+      : Math.min(width / layout.width, height / layout.height);
+    const bounded = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN,
+      Math.floor(scale * 100) / 100));
+    if (Math.abs(bounded - this.#zoom) > 1e-3) {
+      this.#zoom = bounded;
+      this.#emitZoom();
+    }
+    this.#render();
+  }
+
+  #onZoomAction(
+    action: 'in' | 'out' | '100' | 'fit-width' | 'fit-all'
+  ): void {
+    if (action === 'in') {
+      this.zoomIn();
+    } else if (action === 'out') {
+      this.zoomOut();
+    } else if (action === '100') {
+      this.zoomTo(1);
+    } else {
+      this.fit(action);
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // Méthodes d'édition (epic Socle : positions et annexe)
+  // -------------------------------------------------------------------
+
+  /** Modifie un item : champs du modèle et/ou entrée d'annexe. */
+  update(id: string, patch: Record<string, unknown>): void {
+    this.#modify(() => {
+      const doc = this.#doc!;
+      const items = doc.getModelItems();
+      const item = items.find((candidate) => candidate.id === id);
+      if (item === undefined) {
+        throw new UrbanClassError(
+          'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
+      }
+      const { label, text, extend, position, ...rest } = patch;
+      void rest;
+      if (typeof label === 'string' && item.kind === 'relation') {
+        doc.setRelationLabel(id, label);
+      }
+      if (typeof text === 'string' && item.kind === 'note') {
+        doc.setNoteText(id, text);
+      }
+      if (extend !== undefined && extend !== null
+        && typeof extend === 'object') {
+        doc.patchExtend(id, extend as Record<string, unknown>);
+      }
+      if (position !== undefined && position !== null
+        && typeof position === 'object') {
+        const at = position as { x?: number; y?: number };
+        if (typeof at.x === 'number' && typeof at.y === 'number') {
+          doc.setPosition(id, this.#snap({ x: at.x, y: at.y }));
+        }
+      }
+      doc.touch();
+    });
+  }
+
+  /** Écrit l'entrée d'annexe du diagramme entier. */
+  updateDiagram(patch: { extend?: Record<string, unknown> }): void {
+    this.#modify(() => {
+      if (patch.extend !== undefined) {
+        this.#doc!.patchDiagramExtend(patch.extend);
+      }
+    });
+  }
+
+  #snap(position: Position): Position {
+    const grid = this.grid;
+    if (grid <= 0) {
+      return position;
+    }
+    return {
+      x: Math.round(position.x / grid) * grid,
+      y: Math.round(position.y / grid) * grid
+    };
+  }
+
+  /** Position d'une boîte ou d'une note, aimantée sur grid. */
+  moveTo(id: string, position: { x: number; y: number }): void {
+    this.#modify(() => {
+      const doc = this.#doc!;
+      const model = doc.getModel();
+      const known = model.boxes.some((box) => box.id === id)
+        || model.notes.some((note) => note.id === id);
+      if (!known) {
+        throw new UrbanClassError(
+          'UNKNOWN_ID', `boîte inconnue : ${ id }`, { id });
+      }
+      doc.setPosition(id, this.#snap(position));
+    });
+  }
+
+  /** Replace automatiquement les boîtes et écrit leurs positions —
+   * une seule action annulable. */
+  autoLayout(ids?: string[]): void {
+    this.#modify(() => {
+      const doc = this.#doc!;
+      const model = doc.getModel();
+      const keep = new Map<string, Position>();
+      const all = [
+        ...model.boxes.map((box) => box.id),
+        ...model.notes.map((note) => note.id)
+      ];
+      const subset = ids === undefined ? null : new Set(ids);
+      if (subset !== null) {
+        for (const id of all) {
+          if (!subset.has(id)) {
+            const position = doc.positionOf(id);
+            if (position !== null) {
+              keep.set(id, position);
+            }
+          }
+        }
+      }
+      const resolved = resolvedPalette(this);
+      const { computed } = layoutDiagram(
+        model, keep, measure, resolved.fontFamily,
+        resolved.fontFamilyMono);
+      for (const [ id, position ] of computed) {
+        doc.setPosition(id, position);
+      }
+    });
+  }
+
+  select(ids: string[]): void {
+    const items = this.#doc?.getModelItems() ?? [];
+    const known = new Set(items.map((item) => item.id));
+    for (const id of ids) {
+      if (!known.has(id)) {
+        throw new UrbanClassError(
+          'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
+      }
+    }
+    this.#selection = [ ...ids ];
+  }
+
+  getSelection(): Item[] {
+    const items = this.#doc?.getModelItems() ?? [];
+    return this.#selection
+      .map((id) => items.find((item) => item.id === id))
+      .filter((item): item is Item => item !== undefined);
+  }
+
+  // -------------------------------------------------------------------
+  // Export
+  // -------------------------------------------------------------------
+
+  /** SVG autonome du dessin, à 100 % (vignette). */
+  async getDiagramSvg(): Promise<string> {
+    const layout = this.#layoutNow();
+    const model = this.#doc?.getModel() ?? null;
+    if (layout === null || model === null) {
+      throw new UrbanClassError(
+        'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+    return standaloneSvg(
+      model, layout, resolvedPalette(this), this.#unknownCount());
+  }
+
+  /** SVG autonome (contrat : exportSvg). */
+  async exportSvg(): Promise<string> {
+    return this.getDiagramSvg();
+  }
+
+  // -------------------------------------------------------------------
+  // Événements
+  // -------------------------------------------------------------------
+
+  #emitError(detail: ErrorDetail): void {
+    this.dispatchEvent(new CustomEvent(ERROR_EVENT, {
+      detail, bubbles: true, composed: true
+    }));
+  }
+
+  #emitChange(): void {
+    if (this.#doc === null) {
+      return;
+    }
+    const source = this.#doc.getSource();
+    this.dispatchEvent(new CustomEvent(CHANGE_EVENT, {
+      detail: source, bubbles: true, composed: true
+    }));
+  }
+
+  #emitHistory(): void {
+    this.dispatchEvent(new CustomEvent(HISTORY_EVENT, {
+      detail: { canUndo: this.canUndo, canRedo: this.canRedo },
+      bubbles: true,
+      composed: true
+    }));
+  }
+
+  #emitZoom(): void {
+    this.dispatchEvent(new CustomEvent(ZOOM_EVENT, {
+      detail: { zoom: this.#zoom, mode: this.#zoomMode },
+      bubbles: true,
+      composed: true
+    }));
   }
 }

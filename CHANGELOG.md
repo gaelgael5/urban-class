@@ -6,6 +6,28 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Vue source et site de démonstration
+(ticket « Vue source et site de démonstration »)
+
+- L'élément complet : `view="diagram|source"`, vue source dont les
+  frappes s'appliquent après une courte pause (texte invalide signalé
+  dans un bandeau avec le code et la ligne, jamais perdu, le dernier
+  état valide reste servi), zoom par paliers, `fit-width` / `fit-all`
+  recalculés au redimensionnement, barre de zoom, `moveTo` aimanté sur
+  `grid`, `update` / `updateDiagram` / `autoLayout`, annulation
+  (`undo` / `redo`, frappes proches fusionnées en une action),
+  `exportSvg` autonome aux couleurs résolues, événements du contrat
+  (`urban-class-change`, `-error`, `-zoom`, `-history`).
+- `undo` restaure exactement l'état capturé : il ne consigne plus en
+  passant les positions calculées (elles restent en mémoire jusqu'à la
+  prochaine modification).
+- Site de démonstration (`site/`, construit en `dist-site/`, publié
+  par Pages) : exemples classes / jeux de données / héritage /
+  constructions + chargement de fichier, bascule dessin/source, thèmes
+  (défaut, Ossie), onglets Mermaid / Annexe / Modèle mis à jour à
+  chaque `urban-class-change`, téléchargements `.mmd` / `.extend.yaml`
+  / `.svg`, journal des événements.
+
 ### Rendu SVG du diagramme entité-relation
 (ticket « Rendu SVG du diagramme entité-relation »)
 

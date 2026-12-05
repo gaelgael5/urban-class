@@ -1,0 +1,232 @@
+/**
+ * L'élément <urban-class> de bout en bout (tickets « Rendu SVG » et
+ * « Vue source ») : setSource dessine dans le Shadow DOM, getSource
+ * rend le texte sans perte, la vue source applique les frappes et
+ * signale les erreurs sans perdre le texte, moveTo écrit la position
+ * aimantée dans l'annexe, annulation, zoom, export SVG autonome.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import '../../src/index.ts';
+
+const MERMAID = `classDiagram
+  class Client {
+    +String nom
+  }
+  class Commande
+  Client --> Commande : passe
+`;
+
+function mount() {
+  const element = document.createElement('urban-class');
+  element.style.width = '600px';
+  element.style.height = '400px';
+  document.body.appendChild(element);
+  return element;
+}
+
+/** Tape `text` dans la textarea de la vue source (geste React). */
+function typeInSource(element, text) {
+  const textarea = element.shadowRoot.querySelector('textarea');
+  expect(textarea).not.toBeNull();
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype, 'value').set;
+  setter.call(textarea, text);
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('setSource et dessin', () => {
+  it('dessine le diagramme dans le Shadow DOM, chaque élément porte'
+    + ' data-item-id', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+    const html = element.shadowRoot.innerHTML;
+    expect(html).toContain('data-item-id="Commande"');
+    expect(html).toContain('data-item-id="Client#0"');
+    expect(html).toContain('<svg');
+  });
+
+  it('getSource rend le texte exact et getModel le genre', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    expect(element.getSource().mermaid).toBe(MERMAID);
+    expect(element.getModel().genre).toBe('class');
+  });
+
+  it('dessine aussi le genre er (pattes de corbeau)', async () => {
+    const element = mount();
+    element.setSource({
+      mermaid: 'erDiagram\n  Client ||--o{ Commande : passe\n'
+    });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+    expect(element.getModel().genre).toBe('er');
+  });
+
+  it("émet urban-class-error PARSE_ERROR sur une annexe illisible,"
+    + ' sans perdre le diagramme', async () => {
+    const element = mount();
+    const errors = [];
+    element.addEventListener('urban-class-error',
+      (event) => errors.push(event.detail));
+    element.setSource({ mermaid: MERMAID, extend: '{{{ pas du yaml' });
+    expect(errors.some((detail) => detail.code === 'PARSE_ERROR'))
+      .toBe(true);
+    expect(element.getSource().mermaid).toBe(MERMAID);
+  });
+});
+
+describe('vue source', () => {
+  it('affiche le texte et applique une frappe valide (événement'
+    + ' change)', async () => {
+    const element = mount();
+    element.setAttribute('view', 'source');
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(
+      () => element.shadowRoot.querySelector('textarea')?.value
+    ).toBe(MERMAID);
+
+    const changes = [];
+    element.addEventListener('urban-class-change',
+      (event) => changes.push(event.detail));
+    const edited = MERMAID + '  class Remise\n';
+    typeInSource(element, edited);
+    await expect.poll(() => element.getSource().mermaid, {
+      timeout: 3000
+    }).toBe(edited);
+    expect(changes[changes.length - 1].mermaid).toBe(edited);
+  });
+
+  it('signale une frappe invalide sans perdre le texte tapé ni le'
+    + ' dernier état valide', async () => {
+    const element = mount();
+    element.setAttribute('view', 'source');
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(
+      () => element.shadowRoot.querySelector('textarea')?.value
+    ).toBe(MERMAID);
+
+    const errors = [];
+    element.addEventListener('urban-class-error',
+      (event) => errors.push(event.detail));
+    const invalid = 'classDiagram\n  class A {\n    +int x\n';
+    typeInSource(element, invalid);
+    await expect.poll(
+      () => errors.some((detail) => detail.code === 'PARSE_ERROR'),
+      { timeout: 3000 }
+    ).toBe(true);
+    // bandeau d'erreur visible, texte tapé conservé à l'écran
+    expect(element.shadowRoot.textContent).toContain('PARSE_ERROR');
+    expect(element.shadowRoot.querySelector('textarea').value)
+      .toBe(invalid);
+    // le dernier état valide reste la source du composant
+    expect(element.getSource().mermaid).toBe(MERMAID);
+  });
+});
+
+describe('moveTo, annexe et annulation', () => {
+  it("moveTo aimante sur la grille, écrit l'annexe et s'annule",
+    async () => {
+      const element = mount();
+      element.setSource({ mermaid: MERMAID });
+
+      const changes = [];
+      element.addEventListener('urban-class-change',
+        (event) => changes.push(event.detail));
+      expect(element.canUndo).toBe(false);
+
+      element.moveTo('Client', { x: 37, y: 53 });
+      // grille par défaut : 8 → (40, 56)
+      const written = element.getSource().extend.items.Client.position;
+      expect(written).toEqual({ x: 40, y: 56 });
+      expect(changes.length).toBe(1);
+      expect(element.canUndo).toBe(true);
+
+      element.undo();
+      expect(element.getSource().extend.items.Client?.position)
+        .toBeUndefined();
+      expect(element.canRedo).toBe(true);
+
+      element.redo();
+      expect(element.getSource().extend.items.Client.position)
+        .toEqual({ x: 40, y: 56 });
+    });
+
+  it('moveTo refuse un identifiant inconnu (UNKNOWN_ID) et la'
+    + ' lecture seule (READONLY)', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    const codeOf = (action) => {
+      try {
+        action();
+        return null;
+      } catch (error) {
+        return error.code;
+      }
+    };
+    expect(codeOf(() => element.moveTo('Fantome', { x: 0, y: 0 })))
+      .toBe('UNKNOWN_ID');
+    element.readonly = true;
+    expect(codeOf(() => element.moveTo('Client', { x: 0, y: 0 })))
+      .toBe('READONLY');
+  });
+
+  it("update(id, { position }) et autoLayout écrivent l'annexe en"
+    + ' une action annulable', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    element.update('Commande', { position: { x: 160, y: 240 } });
+    expect(element.getSource().extend.items.Commande.position)
+      .toEqual({ x: 160, y: 240 });
+
+    element.autoLayout();
+    const items = element.getSource().extend.items;
+    expect(items.Client.position).toBeDefined();
+    expect(items.Commande.position).toBeDefined();
+
+    element.undo();
+    expect(element.getSource().extend.items.Commande.position)
+      .toEqual({ x: 160, y: 240 });
+  });
+});
+
+describe('zoom', () => {
+  it('zoomTo borne et émet urban-class-zoom ; zoomIn suit les'
+    + ' paliers', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    const zooms = [];
+    element.addEventListener('urban-class-zoom',
+      (event) => zooms.push(event.detail));
+
+    element.zoomTo(2);
+    expect(element.zoom).toBe(2);
+    expect(zooms[zooms.length - 1]).toEqual({ zoom: 2, mode: 'fixed' });
+
+    element.zoomIn();
+    expect(element.zoom).toBe(3);
+    element.zoomTo(99);
+    expect(element.zoom).toBe(4);
+    element.zoomTo(0.01);
+    expect(element.zoom).toBe(0.25);
+  });
+});
+
+describe('export', () => {
+  it('exportSvg rend un SVG autonome aux couleurs résolues', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    const svg = await element.exportSvg();
+    expect(svg.startsWith('<svg xmlns=')).toBe(true);
+    expect(svg).toContain('viewBox=');
+    expect(svg).toContain('data-item-id="Client"');
+    expect(svg).not.toContain('var(--urban-class-');
+  });
+});
