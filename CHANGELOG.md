@@ -6,6 +6,29 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Méthodes d'insertion et de retrait
+(début du ticket « Ajouter et supprimer classes, entités et notes »)
+
+- `insertBox({ id, label?, position? })` ajoute une classe ou une
+  entité (position aimantée sur `grid` si donnée, placement
+  automatique sinon), `insertMember(boxId, member, index?)` un membre
+  ou un attribut (le bloc `{ }` s'ouvre au besoin, l'id
+  `<boîte>#<rang>` est rendu), `insertRelation({ from, to, type?,
+  label?, cardinality? })` une relation — défauts du contrat :
+  association (class), exactly-one → zero-or-more (er) — et
+  `insertNote({ for?, text, position? })` une note (class seulement,
+  GENRE_MISMATCH sinon). Chaque insertion est une action annulable ;
+  l'identifiant généré d'une relation ou d'une note s'écrit en
+  commentaire `%% @…` dès l'insertion.
+- `remove(ids)` retire boîtes (avec leurs relations, leurs notes
+  rattachées et leurs entrées d'annexe), membres, relations et notes ;
+  la sélection est purgée des ids retirés. Sans argument, `remove()`
+  reste celui du DOM (même règle qu'urban-sequence).
+- Codes : DUPLICATE_ID (boîte déjà présente), UNKNOWN_ID,
+  PARSE_ERROR (nom impossible à écrire en Mermaid), READONLY.
+- Reste du ticket : boîte à outils intégrée au composant
+  (`toolbox="default"`).
+
 ### Parseur Python en lecture, parité testée
 (ticket « Parseur Python (`urban_class.parse`) »)
 

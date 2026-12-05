@@ -231,6 +231,164 @@ describe('export', () => {
   });
 });
 
+describe('insertion et retrait (contrat : insertBox, insertMember,'
+  + ' insertRelation, insertNote, remove)', () => {
+  const codeOf = (action) => {
+    try {
+      action();
+      return null;
+    } catch (error) {
+      return error.code;
+    }
+  };
+
+  it('insertBox ajoute une classe (libellé, position aimantée),'
+    + ' refuse un doublon', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    element.insertBox({
+      id: 'Remise', label: 'Remise fidèle', position: { x: 37, y: 53 }
+    });
+    const source = element.getSource();
+    expect(source.mermaid).toContain('  class Remise["Remise fidèle"]');
+    expect(source.extend.items.Remise.position)
+      .toEqual({ x: 40, y: 56 });
+    expect(element.getModel().boxes.some((box) => box.id === 'Remise'))
+      .toBe(true);
+    expect(codeOf(() => element.insertBox({ id: 'Client' })))
+      .toBe('DUPLICATE_ID');
+    expect(codeOf(() => element.insertBox({ id: 'pas un nom !' })))
+      .toBe('PARSE_ERROR');
+  });
+
+  it('insertMember ouvre le bloc au besoin et rend l’id du membre ;'
+    + ' index respecté', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    // Commande est déclarée sans bloc
+    const id = element.insertMember('Commande', {
+      kind: 'attribute', visibility: '+', name: 'total', type: 'Decimal'
+    });
+    expect(id).toBe('Commande#0');
+    expect(element.getSource().mermaid)
+      .toContain('  class Commande {\n    +Decimal total\n  }');
+    // au rang 0 de Client, devant +String nom
+    const first = element.insertMember('Client', {
+      kind: 'method', visibility: '+', name: 'valider',
+      parameters: '', type: 'bool'
+    }, 0);
+    expect(first).toBe('Client#0');
+    const client = element.getModel().boxes
+      .find((box) => box.id === 'Client');
+    expect(client.members.map((member) => member.name))
+      .toEqual([ 'valider', 'nom' ]);
+    expect(codeOf(() => element.insertMember('Fantome', { name: 'x' })))
+      .toBe('UNKNOWN_ID');
+  });
+
+  it('insertRelation (class) : défaut association, id écrit en'
+    + ' commentaire %% @', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    const id = element.insertRelation({ from: 'Commande', to: 'Client' });
+    expect(id).toMatch(/^r-/);
+    const mermaid = element.getSource().mermaid;
+    expect(mermaid).toContain(`  %% @${ id }`);
+    expect(mermaid).toContain('  Commande --> Client');
+    const composition = element.insertRelation({
+      from: 'Client', to: 'Commande', type: 'composition',
+      label: 'contient', cardinality: { from: '1', to: '0..*' }
+    });
+    expect(element.getSource().mermaid)
+      .toContain('  Client "1" *-- "0..*" Commande : contient');
+    const relation = element.getModel().relations
+      .find((candidate) => candidate.id === composition);
+    expect(relation.type_class).toBe('composition');
+    expect(codeOf(() => element.insertRelation(
+      { from: 'Client', to: 'Fantome' }))).toBe('UNKNOWN_ID');
+  });
+
+  it('insertRelation (er) : défauts exactly-one → zero-or-more', () => {
+    const element = mount();
+    element.setSource({
+      mermaid: 'erDiagram\n  CLIENT ||--o{ COMMANDE : passe\n'
+    });
+    element.insertBox({ id: 'FACTURE' });
+    const id = element.insertRelation({
+      from: 'CLIENT', to: 'FACTURE', label: 'reçoit'
+    });
+    expect(element.getSource().mermaid)
+      .toContain('  CLIENT ||--o{ FACTURE : "reçoit"');
+    const relation = element.getModel().relations
+      .find((candidate) => candidate.id === id);
+    expect(relation.cardinality_er)
+      .toEqual({ from: 'exactly-one', to: 'zero-or-more' });
+  });
+
+  it('insertNote rattache à une boîte ; GENRE_MISMATCH en er', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    const id = element.insertNote({
+      for: 'Client', text: 'la racine du domaine'
+    });
+    expect(element.getSource().mermaid)
+      .toContain('  note for Client "la racine du domaine"');
+    expect(element.getModel().notes.some((note) => note.id === id))
+      .toBe(true);
+
+    const er = mount();
+    er.setSource({ mermaid: 'erDiagram\n  CLIENT\n' });
+    const codeEr = (() => {
+      try {
+        er.insertNote({ text: 'x' });
+        return null;
+      } catch (error) {
+        return error.code;
+      }
+    })();
+    expect(codeEr).toBe('GENRE_MISMATCH');
+  });
+
+  it('remove : une boîte part avec ses relations, ses notes et son'
+    + ' annexe ; un membre part seul ; undo restaure', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    element.insertNote({ for: 'Commande', text: 'à livrer' });
+    element.moveTo('Commande', { x: 80, y: 80 });
+    const before = element.getSource().mermaid;
+
+    element.remove([ 'Commande' ]);
+    const after = element.getSource();
+    expect(after.mermaid).not.toContain('Commande');
+    expect(after.mermaid).not.toContain('à livrer');
+    expect(element.getModel().relations).toEqual([]);
+    expect(after.extend.items.Commande).toBeUndefined();
+
+    element.undo();
+    expect(element.getSource().mermaid).toBe(before);
+
+    element.remove([ 'Client#0' ]);
+    expect(element.getSource().mermaid).not.toContain('+String nom');
+    expect(element.getSource().mermaid).toContain('class Client {');
+
+    expect(codeOf(() => element.remove([ 'Fantome' ])))
+      .toBe('UNKNOWN_ID');
+  });
+
+  it('remove(ids) retire les items sélectionnés de la sélection ;'
+    + ' remove() sans argument reste celui du DOM', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    element.select([ 'Client', 'Commande' ]);
+    element.remove([ 'Commande' ]);
+    expect(element.getSelection().map((item) => item.id))
+      .toEqual([ 'Client' ]);
+    expect(element.isConnected).toBe(true);
+    element.remove();
+    expect(element.isConnected).toBe(false);
+  });
+});
+
 describe('sélection au clic', () => {
   const ready = async (element) => {
     element.setSource({ mermaid: MERMAID });

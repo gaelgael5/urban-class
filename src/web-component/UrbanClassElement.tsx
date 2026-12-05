@@ -8,6 +8,7 @@ import {
   ZOOM_EVENT,
   type ClassExtend,
   type ClassModel,
+  type ClassRelationType,
   type ClassSource,
   type Item,
   type Position,
@@ -951,6 +952,100 @@ export class UrbanClassElement extends HTMLElement {
         doc.setPosition(id, position);
       }
     });
+  }
+
+  // -------------------------------------------------------------------
+  // Insertion et retrait (contrat, methodes)
+  // -------------------------------------------------------------------
+
+  /** Ajoute une boîte (classe ou entité), placée à `position` si
+   * donnée (aimantée sur grid), automatiquement sinon. Rend son id. */
+  insertBox(spec: {
+    id: string;
+    label?: string;
+    position?: { x: number; y: number };
+  }): string {
+    this.#modify(() => {
+      const doc = this.#doc!;
+      doc.insertBox(spec.id, spec.label ?? null);
+      if (spec.position !== undefined) {
+        doc.setPosition(spec.id, this.#snap(spec.position));
+      }
+    });
+    return spec.id;
+  }
+
+  /** Ajoute un membre (class) ou un attribut (er) à une boîte, au rang
+   * `index` (fin par défaut). Rend l'id du membre. */
+  insertMember(
+    boxId: string,
+    member: { name: string } & Record<string, unknown>,
+    index?: number
+  ): string {
+    let id = '';
+    this.#modify(() => {
+      id = this.#doc!.insertMember(
+        boxId, member as Parameters<
+          UrbanClassDocument['insertMember']>[1], index);
+    });
+    return id;
+  }
+
+  /** Ajoute une relation entre deux boîtes existantes — défauts du
+   * contrat : association (class), exactly-one → zero-or-more (er).
+   * Rend l'id de la relation. */
+  insertRelation(spec: {
+    from: string;
+    to: string;
+    type?: ClassRelationType;
+    label?: string;
+    cardinality?: { from?: string | null; to?: string | null };
+    identifying?: boolean;
+  }): string {
+    let id = '';
+    this.#modify(() => {
+      id = this.#doc!.insertRelation(spec);
+    });
+    return id;
+  }
+
+  /** Ajoute une note (genre class), libre ou rattachée à une boîte.
+   * Rend son id. */
+  insertNote(spec: {
+    for?: string;
+    text: string;
+    position?: { x: number; y: number };
+  }): string {
+    let id = '';
+    this.#modify(() => {
+      const doc = this.#doc!;
+      id = doc.insertNote({ for: spec.for, text: spec.text });
+      if (spec.position !== undefined) {
+        doc.setPosition(id, this.#snap(spec.position));
+      }
+    });
+    return id;
+  }
+
+  /** Retire des items — une boîte part avec ses relations et ses
+   * notes rattachées, et leurs entrées d'annexe. ATTENTION : sans
+   * argument, c'est le remove() du DOM (l'élément se détache de la
+   * page), car <urban-class> est un HTMLElement — même règle
+   * qu'urban-sequence. */
+  remove(ids?: string[]): void {
+    if (ids === undefined) {
+      super.remove();
+      return;
+    }
+    this.#modify(() => {
+      this.#doc!.remove(ids);
+    });
+    const kept = new Set(
+      (this.#doc?.getModelItems() ?? []).map((item) => item.id));
+    if (this.#selection.some((id) => !kept.has(id))) {
+      this.#selection = this.#selection.filter((id) => kept.has(id));
+      this.#render();
+    }
   }
 
   select(ids: string[]): void {
