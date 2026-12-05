@@ -290,28 +290,31 @@ const CLASS_RELATION_RE = new RegExp(
   + '(?:\\s*:\\s*(.*?))?\\s*$' // libellé
 );
 
-/** Type et sens d'un token de relation class. `markerLeft` : le
- * marqueur est à gauche, la relation va de droite vers gauche. */
+/** Type et sens d'un token de relation class. `fromLeft` : `from`
+ * est l'extrémité gauche du texte. L'orientation canonique du
+ * modèle : héritage et réalisation vont de l'enfant (`from`) vers le
+ * parent (`to`, côté triangle) ; association et dépendance de la
+ * source vers la cible (`to`, côté flèche) ; composition et
+ * agrégation du tout (`from`, côté losange) vers la partie ; les
+ * liens nus se lisent de gauche à droite. Le parseur Python applique
+ * exactement la même table. */
 const CLASS_ARROWS: Record<
-  string, { type: ClassArrow; markerLeft: boolean }
+  string, { type: ClassArrow; fromLeft: boolean }
 > = {
-  '<|--': { type: 'inheritance', markerLeft: true },
-  '--|>': { type: 'inheritance', markerLeft: false },
-  '<|..': { type: 'realization', markerLeft: true },
-  '..|>': { type: 'realization', markerLeft: false },
-  // composition / agrégation : Mermaid met le losange côté contenant
-  // (le token l'écrit à gauche `*--` ou à droite `--*`) ; le modèle
-  // oriente from → to avec le marqueur côté to.
-  '*--': { type: 'composition', markerLeft: true },
-  '--*': { type: 'composition', markerLeft: false },
-  'o--': { type: 'aggregation', markerLeft: true },
-  '--o': { type: 'aggregation', markerLeft: false },
-  '<--': { type: 'association', markerLeft: true },
-  '-->': { type: 'association', markerLeft: false },
-  '<..': { type: 'dependency', markerLeft: true },
-  '..>': { type: 'dependency', markerLeft: false },
-  '--': { type: 'link', markerLeft: false },
-  '..': { type: 'link-dashed', markerLeft: false }
+  '<|--': { type: 'inheritance', fromLeft: false },
+  '--|>': { type: 'inheritance', fromLeft: true },
+  '<|..': { type: 'realization', fromLeft: false },
+  '..|>': { type: 'realization', fromLeft: true },
+  '*--': { type: 'composition', fromLeft: true },
+  '--*': { type: 'composition', fromLeft: false },
+  'o--': { type: 'aggregation', fromLeft: true },
+  '--o': { type: 'aggregation', fromLeft: false },
+  '<--': { type: 'association', fromLeft: false },
+  '-->': { type: 'association', fromLeft: true },
+  '<..': { type: 'dependency', fromLeft: false },
+  '..>': { type: 'dependency', fromLeft: true },
+  '--': { type: 'link', fromLeft: true },
+  '..': { type: 'link-dashed', fromLeft: true }
 };
 
 /** Entité : `CLIENT`, `c["Client"]`, `p[Person]`, avec `{` final. */
@@ -673,8 +676,8 @@ function parseClassBody(
         right,
         arrow: relation[4],
         type: arrowInfo.type,
-        from: arrowInfo.markerLeft ? right : left,
-        to: arrowInfo.markerLeft ? left : right,
+        from: arrowInfo.fromLeft ? left : right,
+        to: arrowInfo.fromLeft ? right : left,
         leftCard: relation[3] ?? null,
         rightCard: relation[5] ?? null,
         label: relation[7] ?? '',

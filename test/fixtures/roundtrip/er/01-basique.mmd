@@ -1,0 +1,11 @@
+erDiagram
+  CLIENT {
+    string id PK
+    string nom
+  }
+  COMMANDE {
+    string id PK
+    string client_id FK
+  }
+  %% @r-91c2
+  CLIENT ||--o{ COMMANDE : passe

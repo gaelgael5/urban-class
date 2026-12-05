@@ -1,0 +1,12 @@
+classDiagram
+  namespace Catalogue {
+    class Produit {
+      +String libelle
+    }
+    class Categorie
+  }
+  namespace Ventes {
+    class Commande
+  }
+  Categorie o-- Produit
+  Commande --> Produit
