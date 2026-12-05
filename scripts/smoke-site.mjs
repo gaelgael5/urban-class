@@ -156,7 +156,8 @@ server.listen(0, async () => {
       filtres === 1);
     await page.fill('#outils-filtre', '');
 
-    // dépôt simulé : l'objet « Adresse » devient une entité
+    // dépôt en mode « référence » (défaut) : la boîte pointe le
+    // schéma, le contenu se résout au chargement (schemaResolver)
     const drop = (name) => page.evaluate((outil) => {
       const transfer = new DataTransfer();
       transfer.setData('text/plain', outil);
@@ -165,13 +166,17 @@ server.listen(0, async () => {
     }, name);
     await drop('adresse');
     const apresDepot = await textOf('source-mermaid');
-    check('déposer « Adresse » insère l’entité ADRESSE (insertBox)',
-      apresDepot.includes('ADRESSE["Adresse"]'));
-    check('les champs du schéma deviennent des attributs'
-      + ' (insertMember)', apresDepot.includes('uuid id PK')
-      && apresDepot.includes('uuid client_id FK "le client"'));
-    check('le schéma d’origine est en référence d’annexe',
-      (await textOf('source-annexe')).includes('json-schema'));
+    check('déposer « Adresse » (mode référence) insère la boîte SANS'
+      + ' attributs dans le Mermaid',
+      apresDepot.includes('ADRESSE["Adresse"]')
+      && !apresDepot.includes('string pays'));
+    check('l’annexe marque le contenu en référence',
+      (await textOf('source-annexe')).includes('contenu: reference'));
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]').length > 0);
+    check('le dessin montre le contenu résolu par schemaResolver',
+      true);
     check('l’objet déposé est sélectionné, la grille le montre',
       (await visiblePanels()).join(',') === 'proprietes'
       && (await textOf('grille')).includes('Entité'));
@@ -181,10 +186,10 @@ server.listen(0, async () => {
       document.getElementById('editeur').shadowRoot
         .querySelectorAll('[data-item-id^="ADRESSE#"]').length);
     const avantExclusion = await adresseRows();
+    await page.waitForFunction(() => document.getElementById('grille')
+      .textContent.includes('Propriétés affichées'));
     check('la grille d’un objet référencé liste ses propriétés'
-      + ' affichées',
-      (await textOf('grille')).includes('Propriétés affichées')
-      && avantExclusion > 0);
+      + ' affichées (résolues)', avantExclusion > 0);
     await page.evaluate(() => {
       document.querySelector('#grille input[data-nom="pays"]').click();
     });
@@ -195,16 +200,34 @@ server.listen(0, async () => {
     check('décocher une propriété l’exclut du dessin'
       + ' (annexe proprietes_exclues)',
       (await textOf('source-annexe')).includes('proprietes_exclues'));
-    check('le document garde la propriété exclue',
-      (await textOf('source-mermaid')).includes('string pays'));
+    check('le Mermaid ne porte toujours aucun attribut résolu',
+      !(await textOf('source-mermaid')).includes('pays'));
 
-    // relation par clefs d'objet : les deux boîtes déposées portent
-    // leur clef de schéma en référence d'annexe
+    // bouton « Recharger » : re-setSource, le contenu se re-résout,
+    // exclusions et positions conservées
+    await page.click('#recharger');
+    await page.waitForFunction((expected) =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]')
+        .length === expected, avantExclusion - 1);
+    check('« Recharger » re-résout le contenu référencé', true);
+
+    // mode « photo » : les champs sont copiés dans le document
+    await page.click('#mode-photo');
     await drop('facture');
+    const apresPhoto = await textOf('source-mermaid');
+    check('mode photo : les champs du schéma deviennent des attributs'
+      + ' (insertMember)',
+      apresPhoto.includes('FACTURE["Facture"]')
+      && apresPhoto.includes('string numero PK')
+      && apresPhoto.includes('string commande_numero FK'));
+
+    // relation par clefs d'objet : clef de la photo ($id) vers la
+    // clef de la référence (nom de fichier)
     await page.evaluate(() => {
       document.getElementById('editeur').insertRelation({
         from: { cle: 'https://exemple.ossie/schemas/facture.json' },
-        to: { cle: 'https://exemple.ossie/schemas/adresse.json' },
+        to: { cle: 'adresse' },
         label: 'adressée à'
       });
     });
@@ -229,10 +252,12 @@ server.listen(0, async () => {
     await page.waitForSelector('#relation-dialogue[open]');
     await page.fill('#relation-libelle', 'vendu à');
     await page.click('#relation-ok');
-    check('tirer un lien ouvre la popup démo ; apply insère'
-      + ' PRODUIT }o--|| CLIENT (départ = côté « plusieurs »)',
-      (await textOf('source-mermaid'))
+    // l'événement close d'un <dialog> est asynchrone : attendre
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
         .includes('PRODUIT }o--|| CLIENT : "vendu à"'));
+    check('tirer un lien ouvre la popup démo ; apply insère'
+      + ' PRODUIT }o--|| CLIENT (départ = côté « plusieurs »)', true);
 
     // déposer un objet déjà présent : signalé, rien d'inséré
     await drop('produit');

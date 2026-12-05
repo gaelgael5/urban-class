@@ -783,3 +783,196 @@ describe('tracé de relation (contrat : urban-class-connect,'
     expect(await element.exportSvg()).not.toContain('uc-handle');
   });
 });
+
+describe('boîtes par référence (contrat : contenu_reference,'
+  + ' delegues.schemaResolver)', () => {
+  const codeOf = (action) => {
+    try {
+      action();
+      return null;
+    } catch (error) {
+      return error.code;
+    }
+  };
+
+  const ER = 'erDiagram\n  CLIENT\n  COMMANDE {\n    string id PK\n  }\n';
+
+  const EXTEND_REF = (entry = {}) => ({
+    version: 1,
+    items: {
+      CLIENT: {
+        contenu: 'reference',
+        reference: { cle: 'client', type: 'json-schema' },
+        ...entry
+      }
+    }
+  });
+
+  const SCHEMA_CLIENT = {
+    title: 'Client',
+    type: 'object',
+    properties: {
+      id: { type: 'string', format: 'uuid', 'x-keys': [ 'PK' ] },
+      nom: { type: 'string', description: 'le nom affiché' },
+      actif: { type: 'boolean' }
+    }
+  };
+
+  const resolved = (element) => new Promise((resolve) => {
+    element.addEventListener('urban-class-resolved',
+      (event) => resolve(event.detail), { once: true });
+  });
+
+  it('résout le contenu au chargement (er) : modèle et dessin le'
+    + ' montrent, getSource ne l’écrit jamais', async () => {
+    const element = mount();
+    element.schemaResolver = async () => SCHEMA_CLIENT;
+    const done = resolved(element);
+    element.setSource({ mermaid: ER, extend: EXTEND_REF() });
+    const detail = await done;
+    expect(detail.failed).toEqual([]);
+    const client = element.getModel().boxes
+      .find((box) => box.id === 'CLIENT');
+    expect(client.label).toBe('Client');
+    expect(client.attributes.map((attribute) => [
+      attribute.type, attribute.name, attribute.keys, attribute.comment
+    ])).toEqual([
+      [ 'uuid', 'id', [ 'PK' ], null ],
+      [ 'string', 'nom', [], 'le nom affiché' ],
+      [ 'bool', 'actif', [], null ]
+    ]);
+    expect(client.attributes[0].id).toBe('CLIENT#0');
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="CLIENT#0"');
+    expect(element.getSource().mermaid).toBe(ER);
+  });
+
+  it('genre class : attributs publics +type nom', async () => {
+    const element = mount();
+    element.schemaResolver = async () => SCHEMA_CLIENT;
+    const done = resolved(element);
+    const mermaid = 'classDiagram\n  class Client\n';
+    element.setSource({
+      mermaid,
+      extend: {
+        version: 1,
+        items: { Client: {
+          contenu: 'reference',
+          reference: { cle: 'client', type: 'json-schema' }
+        } }
+      }
+    });
+    await done;
+    const client = element.getModel().boxes[0];
+    expect(client.members.map((member) =>
+      `${ member.visibility }${ member.type } ${ member.name }`))
+      .toEqual([ '+uuid id', '+string nom', '+bool actif' ]);
+    expect(element.getSource().mermaid).toBe(mermaid);
+  });
+
+  it('résolveur absent : avertissement REFERENCE_UNRESOLVED, boîte en'
+    + ' en-tête seul, le reste vit', async () => {
+    const element = mount();
+    const codes = [];
+    element.addEventListener('urban-class-error',
+      (event) => codes.push(event.detail.code));
+    const done = resolved(element);
+    element.setSource({ mermaid: ER, extend: EXTEND_REF() });
+    const detail = await done;
+    expect(detail.failed).toEqual([ 'CLIENT' ]);
+    expect(codes).toContain('REFERENCE_UNRESOLVED');
+    const client = element.getModel().boxes
+      .find((box) => box.id === 'CLIENT');
+    expect(client.attributes).toEqual([]);
+    expect(element.getModel().boxes
+      .some((box) => box.id === 'COMMANDE')).toBe(true);
+  });
+
+  it('résolution rejetée : échec signalé, le chargement n’échoue'
+    + ' pas', async () => {
+    const element = mount();
+    element.schemaResolver = async () => {
+      throw new Error('schéma introuvable');
+    };
+    const done = resolved(element);
+    element.setSource({ mermaid: ER, extend: EXTEND_REF() });
+    const detail = await done;
+    expect(detail.failed).toEqual([ 'CLIENT' ]);
+    expect(element.getSource().mermaid).toBe(ER);
+  });
+
+  it('REFERENCE_LOCKED : le contenu résolu ne se modifie pas, la'
+    + ' boîte reste retirable', async () => {
+    const element = mount();
+    element.schemaResolver = async () => SCHEMA_CLIENT;
+    const done = resolved(element);
+    element.setSource({ mermaid: ER, extend: EXTEND_REF() });
+    await done;
+    const avant = element.getSource().mermaid;
+    expect(codeOf(() => element.insertMember('CLIENT',
+      { kind: 'attribute', type: 'string', name: 'x' })))
+      .toBe('REFERENCE_LOCKED');
+    expect(codeOf(() => element.remove([ 'CLIENT#0' ])))
+      .toBe('REFERENCE_LOCKED');
+    expect(codeOf(() => element.update('CLIENT#0', { label: 'x' })))
+      .toBe('REFERENCE_LOCKED');
+    expect(element.getSource().mermaid).toBe(avant);
+    element.remove([ 'CLIENT' ]);
+    expect(element.getModel().boxes
+      .some((box) => box.id === 'CLIENT')).toBe(false);
+  });
+
+  it('proprietes_exclues s’applique au contenu résolu', async () => {
+    const element = mount();
+    element.schemaResolver = async () => SCHEMA_CLIENT;
+    const done = resolved(element);
+    element.setSource({
+      mermaid: ER,
+      extend: EXTEND_REF({ proprietes_exclues: [ 'nom' ] })
+    });
+    await done;
+    await expect.poll(() => element.shadowRoot
+      .querySelectorAll('[data-item-id^="CLIENT#"]').length).toBe(2);
+  });
+
+  it('setSource pendant une résolution : la réponse périmée est'
+    + ' ignorée (jeton)', async () => {
+    const element = mount();
+    let resolveFirst;
+    element.schemaResolver = () => new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+    element.setSource({ mermaid: ER, extend: EXTEND_REF() });
+    // la résolution part en microtâche : attendre qu'elle ait saisi
+    // le premier résolveur avant de le périmer
+    await expect.poll(() => resolveFirst).toBeTypeOf('function');
+    const done = resolved(element);
+    element.schemaResolver = async () => SCHEMA_CLIENT;
+    resolveFirst({
+      title: 'Périmé', properties: { vieux: { type: 'string' } }
+    });
+    const detail = await done;
+    expect(detail.failed).toEqual([]);
+    const client = element.getModel().boxes
+      .find((box) => box.id === 'CLIENT');
+    expect(client.label).toBe('Client');
+    expect(client.attributes.some((attribute) =>
+      attribute.name === 'vieux')).toBe(false);
+  });
+
+  it('recharger (re-setSource du même texte) re-résout', async () => {
+    const element = mount();
+    let calls = 0;
+    element.schemaResolver = async () => {
+      calls++;
+      return SCHEMA_CLIENT;
+    };
+    const first = resolved(element);
+    element.setSource({ mermaid: ER, extend: EXTEND_REF() });
+    await first;
+    const second = resolved(element);
+    element.setSource(element.getSource());
+    await second;
+    expect(calls).toBe(2);
+  });
+});

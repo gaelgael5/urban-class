@@ -6,6 +6,39 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Boîtes par référence : le contenu se résout au chargement
+(epic « Objets référencés » — ajout mineur au contrat ; décision de
+Gael : « le contenu des références ne doit pas être sur le disque »)
+
+- Annexe : `items.<id>.contenu: reference` — la boîte (classe ou
+  entité) tire ses membres de l'objet pointé par sa `reference` ; le
+  Mermaid ne porte que l'en-tête et `getSource()` n'écrit JAMAIS le
+  contenu résolu.
+- Nouveau délégué facultatif `schemaResolver(reference) →
+  Promise<JSON Schema>`, posé une fois par l'hôte. À chaque
+  chargement, le composant résout les boîtes marquées sans bloquer :
+  le dessin s'affiche tout de suite (boîtes en en-tête seul) et se
+  complète à l'arrivée ; les réponses d'un chargement périmé sont
+  ignorées. Conversion documentée au contrat (title → libellé,
+  properties → attributs, type/format → type, x-keys → PK/FK/UK,
+  description → commentaire er).
+- Nouvel événement `urban-class-resolved` `{ failed }` quand tout
+  est réglé ; nouveau code `REFERENCE_UNRESOLVED` (avertissement :
+  résolveur absent, rejet ou schéma illisible — le chargement
+  n'échoue jamais pour ça) ; nouveau code `REFERENCE_LOCKED` : le
+  contenu résolu appartient au schéma (`insertMember`, retrait ou
+  modification d'un membre résolu refusés ; libellé, position,
+  description, `proprietes_exclues` et sélection restent libres).
+- `getModel()` expose le contenu résolu (ids `<boîte>#<rang>`) ;
+  `proprietes_exclues` s'y applique. La détection d'un changement du
+  schéma source et le rechargement appartiennent à l'hôte :
+  recharger = re-`setSource`. Python (`urban_class.parse`) inchangé —
+  il lit l'annexe telle quelle et ne résout rien.
+- Site : la boîte à outils gagne deux modes — « Référence » (défaut,
+  la boîte pointe le schéma par son nom de fichier) et « Photo »
+  (champs copiés, comportement d'avant) — et un bouton « Recharger »
+  qui re-résout le document.
+
 ### Tracer une relation d'une boîte à une autre
 (ticket « Tracer une relation », événement du contrat
 `urban-class-connect`)

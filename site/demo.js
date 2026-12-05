@@ -495,12 +495,21 @@ const PAGE = `
       <div class="titre">Boîte à outils</div>
       <input id="outils-filtre" type="search" placeholder="Filtrer…"
         aria-label="Filtrer les objets">
+      <div class="outils-modes" role="group" aria-label="Mode de dépôt">
+        <button id="mode-reference" class="actif"
+          title="La boîte ne porte que la référence : le contenu se résout au chargement (schemaResolver), jamais écrit dans le Mermaid">Référence</button>
+        <button id="mode-photo"
+          title="Les champs du schéma sont copiés dans le document (insertMember)">Photo</button>
+      </div>
       <div id="outils-liste" class="outils-liste"></div>
       <p class="aide">Objets de démonstration décrits en
         <strong>JSON Schema</strong>. Glissez un objet dans le
-        diagramme (ou double-cliquez) : il s'insère par
-        <code>insertBox</code> + <code>insertMember</code>, avec le
-        schéma en référence d'annexe.</p>
+        diagramme (ou double-cliquez). Mode
+        <strong>référence</strong> : la boîte pointe le schéma
+        (<code>contenu: reference</code> dans l'annexe), le délégué
+        <code>schemaResolver</code> fournit le contenu à la volée —
+        « Recharger » le re-résout. Mode <strong>photo</strong> : les
+        champs sont copiés par <code>insertMember</code>.</p>
     </aside>
     <section class="cadre colonne" id="colonne-editeur">
       <div class="titre" id="titre-composant">Composant &lt;urban-class&gt;</div>
@@ -514,6 +523,8 @@ const PAGE = `
           <label class="bouton">Fichier local…
             <input id="fichier-local" type="file" accept=".mmd,.txt" hidden>
           </label>
+          <button id="recharger"
+            title="setSource(getSource()) : recharge le document, les références se re-résolvent">Recharger</button>
         </div>
         <div class="actions">
           <span class="sep">Vue :</span>
@@ -749,6 +760,30 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     openRelationDialog(event.detail);
   });
 
+  // délégué du contrat (delegues.schemaResolver), posé une fois :
+  // résout la référence d'une boîte « contenu: reference » en JSON
+  // Schema — la démo lit ses fichiers, Ossie lira ses datasets
+  editor.schemaResolver = async (reference) => {
+    const response = await fetch(
+      fixturesBase + 'schemas/' + reference.cle + '.json');
+    if (!response.ok) {
+      throw new Error(`schéma introuvable : ${ reference.cle }`);
+    }
+    return response.json();
+  };
+  // le contenu résolu n'est pas une modification du document : il
+  // faut rafraîchir l'onglet Modèle quand il arrive
+  editor.addEventListener('urban-class-resolved', refreshPanels);
+
+  document.getElementById('recharger').addEventListener('click', () => {
+    try {
+      editor.setSource(editor.getSource());
+      say('document rechargé : les références se re-résolvent');
+    } catch {
+      say('aucun document à recharger', true);
+    }
+  });
+
   editor.addEventListener('urban-class-change', refreshPanels);
   editor.addEventListener('urban-class-error', (event) => {
     const { code, message, line } = event.detail;
@@ -872,6 +907,11 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   editor.addEventListener('urban-class-change', () => {
     grid.refresh(editor);
   });
+  // le contenu résolu change la forme d'une boîte référencée : la
+  // grille se reconstruit à son arrivée
+  editor.addEventListener('urban-class-resolved', () => {
+    grid.refresh(editor);
+  });
 
   // ------------------------------------------------------------------
   // Boîte à outils (démo seulement) : des objets décrits en JSON
@@ -910,7 +950,11 @@ export function wire(mod, { fixturesBase = './' } = {}) {
         word[0].toUpperCase() + word.slice(1)).join('');
   };
 
-  const insertFromSchema = (schema) => {
+  /** Mode de dépôt : « reference » (le contenu vit dans le schéma,
+   * résolu au chargement) ou « photo » (champs copiés). */
+  let modeOutils = 'reference';
+
+  const insertFromSchema = (schema, fichier) => {
     const genre = editor.getModel().genre;
     const id = boxNameOf(schema.title ?? 'Objet', genre);
     try {
@@ -926,38 +970,63 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       }
       throw failure;
     }
-    for (const [ name, property ] of
-      Object.entries(schema.properties ?? {})) {
-      if (genre === 'er') {
-        editor.insertMember(id, {
-          kind: 'attribute',
-          type: schemaTypeOf(property),
-          name,
-          keys: property['x-keys'] ?? [],
-          comment: property.description ?? null
-        });
-      } else {
-        editor.insertMember(id, {
-          kind: 'attribute',
-          visibility: '+',
-          name,
-          type: schemaTypeOf(property)
-        });
+    if (modeOutils === 'reference') {
+      // la boîte ne porte que la référence (contenu: reference) :
+      // le Mermaid reste sans attributs, le délégué schemaResolver
+      // fournit le contenu à la volée
+      editor.update(id, { extend: {
+        contenu: 'reference',
+        reference: { cle: fichier, type: 'json-schema',
+          nom: schema.title }
+      } });
+    } else {
+      for (const [ name, property ] of
+        Object.entries(schema.properties ?? {})) {
+        if (genre === 'er') {
+          editor.insertMember(id, {
+            kind: 'attribute',
+            type: schemaTypeOf(property),
+            name,
+            keys: property['x-keys'] ?? [],
+            comment: property.description ?? null
+          });
+        } else {
+          editor.insertMember(id, {
+            kind: 'attribute',
+            visibility: '+',
+            name,
+            type: schemaTypeOf(property)
+          });
+        }
       }
+      // le schéma d'origine reste accroché à la boîte (annexe
+      // `reference` du contrat) — c'est la clé que l'hôte exploitera
+      editor.update(id, { extend: { reference: {
+        cle: schema.$id ?? schema.title, type: 'json-schema',
+        nom: schema.title
+      } } });
     }
-    // le schéma d'origine reste accroché à la boîte (annexe
-    // `reference` du contrat) — c'est la clé que l'hôte exploitera
-    editor.update(id, { extend: { reference: {
-      cle: schema.$id ?? schema.title, type: 'json-schema',
-      nom: schema.title
-    } } });
     editor.select([ id ]);
     grid.show(editor.getSelection(),
       (target, patch) => editor.update(target, patch), editor);
     showTab('proprietes');
-    say(`« ${ schema.title } » inséré (${
-      Object.keys(schema.properties ?? {}).length } champs)`);
+    say(modeOutils === 'reference'
+      ? `« ${ schema.title } » inséré en référence`
+        + ' (contenu résolu au chargement)'
+      : `« ${ schema.title } » inséré (${
+        Object.keys(schema.properties ?? {}).length } champs copiés)`);
   };
+
+  for (const mode of [ 'reference', 'photo' ]) {
+    document.getElementById('mode-' + mode)
+      .addEventListener('click', () => {
+        modeOutils = mode;
+        document.getElementById('mode-reference').classList
+          .toggle('actif', mode === 'reference');
+        document.getElementById('mode-photo').classList
+          .toggle('actif', mode === 'photo');
+      });
+  }
 
   const outilsListe = document.getElementById('outils-liste');
   const outilsFiltre = document.getElementById('outils-filtre');
@@ -985,7 +1054,7 @@ export function wire(mod, { fixturesBase = './' } = {}) {
         event.dataTransfer.effectAllowed = 'copy';
       });
       item.addEventListener('dblclick',
-        () => insertFromSchema(schema));
+        () => insertFromSchema(schema, name));
       outilsListe.append(item);
     }
     if (outilsListe.children.length === 0) {
@@ -1009,7 +1078,7 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       return;
     }
     event.preventDefault();
-    insertFromSchema(schema);
+    insertFromSchema(schema, name);
   });
 
   (async () => {

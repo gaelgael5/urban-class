@@ -12,6 +12,7 @@ export const CHANGE_EVENT = 'urban-class-change';
 export const SELECT_EVENT = 'urban-class-select';
 export const CONNECT_EVENT = 'urban-class-connect';
 export const REQUEST_EVENT = 'urban-class-request';
+export const RESOLVED_EVENT = 'urban-class-resolved';
 export const ZOOM_EVENT = 'urban-class-zoom';
 export const HISTORY_EVENT = 'urban-class-history';
 
@@ -38,6 +39,10 @@ export interface ExtendEntry {
   /** Boîte : noms des membres ou attributs masqués au dessin (le
    * document les garde ; vide ou absent = tout montrer). */
   proprietes_exclues?: string[];
+  /** Boîte : `reference` — les membres ou attributs vivent dans
+   * l'objet pointé par `reference`, résolus au chargement par le
+   * délégué schemaResolver, jamais écrits dans le Mermaid. */
+  contenu?: string;
   [key: string]: unknown;
 }
 
@@ -223,6 +228,20 @@ export interface HistoryDetail {
   canUndo: boolean;
   canRedo: boolean;
 }
+
+/** detail de urban-class-resolved : toutes les boîtes marquées
+ * `contenu: reference` d'un chargement sont réglées ; `failed` liste
+ * celles dont la résolution a échoué. */
+export interface ResolvedDetail {
+  failed: string[];
+}
+
+/** Délégué schemaResolver (contrat : delegues) : résout la
+ * `reference` d'annexe d'une boîte marquée `contenu: reference` en
+ * objet JSON Schema. */
+export type SchemaResolverDelegate = (
+  reference: HostReference
+) => Promise<unknown>;
 
 /** Délégué textEditor (contrat : delegues). */
 export type TextEditorDelegate = (

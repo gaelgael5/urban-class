@@ -97,6 +97,7 @@ formats:
             type: <type>
             nom: <nom lisible>        # facultatif
           proprietes_exclues: [<nom>, …]   # boîte : membres ou attributs masqués au dessin (le document les garde ; vide ou absent = tout montrer)
+          contenu: reference          # boîte : les membres (class) ou attributs (er) vivent dans l'objet pointé par reference — résolus au chargement par le délégué schemaResolver, jamais écrits dans le Mermaid
     positions:
       ecriture: une position est écrite quand l'utilisateur déplace une boîte, ou par autoLayout ; une boîte sans position est placée automatiquement à l'affichage, en mémoire, et sa position est écrite à la prochaine modification (même principe que les identifiants)
       stabilite: ajouter, retirer ou renommer une boîte ne déplace jamais une boîte qui a déjà une position
@@ -204,12 +205,14 @@ evenements:
   urban-class-request:
     detail: { action: "insertBox|insertMember|insertRelation|insertNote|update|remove", args: object }
     moment: en structure=host, à la place de la modification de structure
+  urban-class-resolved: { detail: { failed: "[id]" }, moment: "toutes les boîtes marquées contenu: reference d'un chargement sont réglées (résolues ou en échec) ; failed liste celles en échec" }
   urban-class-error:   { detail: { code: string, message: string, line: "int, facultatif", id: "string, facultatif" } }
   urban-class-zoom:    { detail: { zoom: number, mode: "fixed | fit-width | fit-all" } }
   urban-class-history: { detail: { canUndo: boolean, canRedo: boolean } }
 
 delegues:
   textEditor: { facultatif: true, signature: "(container, { value, onChange, item }) => dispose", role: "comme urban-sequence" }
+  schemaResolver: { facultatif: true, signature: "(reference) => Promise<objet JSON Schema>", role: "posé une fois par l'hôte (propriété de l'élément) ; résout la reference d'annexe d'une boîte marquée contenu: reference ; absent, rejeté ou schéma illisible → la boîte reste en en-tête seul et REFERENCE_UNRESOLVED est émis (avertissement)" }
 
 codes_erreur:
   PARSE_ERROR: Mermaid invalide (line renseignée) — le texte est conservé, le dessin affiche l'erreur
@@ -221,12 +224,20 @@ codes_erreur:
   GENRE_MISMATCH: méthode ou champ propre à l'autre genre (ex. insertNote sur un erDiagram)
   PLANTUML_PARSE_ERROR: PlantUML illisible (line renseignée)
   PLANTUML_UNSUPPORTED: avertissement — construction PlantUML ignorée lors d'un import
+  REFERENCE_UNRESOLVED: avertissement — le contenu référencé d'une boîte n'a pas pu être résolu (résolveur absent, rejet, schéma illisible) ; la boîte reste en en-tête seul, le chargement n'échoue jamais pour ça
+  REFERENCE_LOCKED: le contenu d'une boîte marquée contenu reference appartient au schéma référencé — insertMember sur la boîte, retrait ou modification d'un membre résolu refusés (libellé, position, description, proprietes_exclues et sélection restent libres)
 
 # ---------------------------------------------------------------------------
 # Comportements
 # ---------------------------------------------------------------------------
 comportements:
   repris_d_urban_sequence: sélection (clic au plus près, curseur main, Ctrl/Maj, lasso, Échap), fenêtre de propriétés et délégué textEditor, double-clic d'édition sur place, zoom, annulation, lecture seule, références et marqueur de lien
+  contenu_reference:
+    marquage: "items.<id>.contenu: reference dans l'annexe — la boîte tire ses membres (class) ou attributs (er) de l'objet pointé par items.<id>.reference, au lieu du Mermaid"
+    resolution: au chargement et à chaque changement du marquage, sans bloquer — le dessin s'affiche tout de suite (boîtes marquées en en-tête seul) et se complète à l'arrivée des réponses ; les réponses d'un chargement périmé sont ignorées
+    conversion: "JSON Schema → contenu : title → libellé affiché ; properties dans l'ordre → attributs ; type/format → type (integer → int, number → decimal, boolean → bool, date → date, date-time → datetime, uuid → uuid, array → list, object → object, défaut string) ; x-keys → clés PK/FK/UK (genre er) ; description → commentaire (genre er) ; genre class : attributs publics +type nom"
+    stockage: getSource() n'écrit JAMAIS le contenu résolu ; getModel() l'expose (ids <boîte>#<rang>) ; proprietes_exclues s'applique au contenu résolu
+    rechargement: la détection d'un changement du schéma source et le rechargement (re-setSource) appartiennent à l'hôte
   deplacement:
     geste: "appui sur une boîte (hors poignée de lien) puis glissement : la boîte suit, aimantée sur grid, ses relations se retracent en direct ; une sélection multiple se déplace d'un bloc ; Échap pendant le glissement annule ; un seul urban-class-change au relâchement"
     clavier: flèches = un pas de grille ; Maj + flèches = 4 pas

@@ -5,6 +5,7 @@ import {
   CHANGE_EVENT,
   CONNECT_EVENT,
   HISTORY_EVENT,
+  RESOLVED_EVENT,
   SELECT_EVENT,
   ZOOM_EVENT,
   type ClassExtend,
@@ -13,6 +14,7 @@ import {
   type ClassSource,
   type Item,
   type Position,
+  type SchemaResolverDelegate,
   type ZoomMode
 } from '../contract/types.ts';
 import {
@@ -23,6 +25,9 @@ import {
 import { UrbanClassDocument } from '../model/document.ts';
 import { normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
+import {
+  contentFromSchema, type ResolvedContent
+} from '../model/reference.ts';
 import {
   FONT_SIZE, NAME_FONT_SIZE, layoutDiagram, type Layout
 } from '../render/layout.ts';
@@ -455,6 +460,15 @@ export class UrbanClassElement extends HTMLElement {
   } | null = null;
   /** Le clic qui suit un tracé ne doit pas toucher la sélection. */
   #suppressClick = false;
+  /** Délégué de résolution des boîtes `contenu: reference`. */
+  #schemaResolver: SchemaResolverDelegate | null = null;
+  /** Contenu résolu, par id de boîte (jamais écrit sur le disque). */
+  #resolved = new Map<string, ResolvedContent>();
+  /** Jeton de génération : les réponses d'un chargement périmé sont
+   * ignorées. */
+  #resolveGeneration = 0;
+  /** Dernier état (boîtes marquées + références) déjà résolu. */
+  #referenceSignature = '';
   #undoStack: ClassSource[] = [];
   #redoStack: ClassSource[] = [];
   #snapshot: ClassSource | null = null;
@@ -571,6 +585,18 @@ export class UrbanClassElement extends HTMLElement {
     this.setAttribute('undo-depth', String(value));
   }
 
+  /** Délégué facultatif (contrat : delegues.schemaResolver), posé une
+   * fois par l'hôte : résout la `reference` d'annexe d'une boîte
+   * marquée `contenu: reference` en objet JSON Schema. */
+  get schemaResolver(): SchemaResolverDelegate | null {
+    return this.#schemaResolver;
+  }
+
+  set schemaResolver(value: SchemaResolverDelegate | null) {
+    this.#schemaResolver = typeof value === 'function' ? value : null;
+    this.#syncReferences({ force: true });
+  }
+
   get canUndo(): boolean {
     return this.#undoStack.length > 0;
   }
@@ -629,6 +655,9 @@ export class UrbanClassElement extends HTMLElement {
     this.#load(source.mermaid, extend, { emitChange: false });
     this.#snapshot = this.#doc?.getSource() ?? null;
     this.#emitHistory();
+    // forcé : recharger le même texte re-résout (bouton « Recharger »
+    // de l'hôte = re-setSource)
+    this.#syncReferences({ force: true });
   }
 
   /** → { mermaid, extend } — réécriture sans perte. */
@@ -643,11 +672,12 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   getModel(): ClassModel {
-    if (this.#doc === null) {
+    const model = this.#modelNow();
+    if (model === null) {
       throw new UrbanClassError(
         'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
     }
-    return this.#doc.getModel();
+    return model;
   }
 
   /** Parse `text` et remplace le document ; rend true si chargé. */
@@ -694,15 +724,197 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   // -------------------------------------------------------------------
+  // Boîtes par référence (contrat : comportements.contenu_reference)
+  // -------------------------------------------------------------------
+
+  /** Vrai si la boîte tire son contenu de sa référence d'annexe. */
+  #isReferenced(boxId: string): boolean {
+    return this.#doc?.extendOf(boxId).contenu === 'reference';
+  }
+
+  /** L'état des boîtes marquées (ids + références) : quand il change,
+   * tout se résout à nouveau. */
+  #markedSignature(): string {
+    if (this.#doc === null) {
+      return '';
+    }
+    const marked: string[] = [];
+    for (const box of this.#doc.getModel().boxes) {
+      if (box.extend.contenu === 'reference') {
+        marked.push(`${ box.id }\u0000${
+          JSON.stringify(box.extend.reference ?? null) }`);
+      }
+    }
+    return marked.sort().join('\n');
+  }
+
+  /** Relance la résolution si les boîtes marquées ont changé (appelé
+   * après chaque chargement ou modification). */
+  #syncReferences(options: { force?: boolean } = {}): void {
+    const signature = this.#markedSignature();
+    if (options.force !== true
+      && signature === this.#referenceSignature) {
+      return;
+    }
+    this.#referenceSignature = signature;
+    this.#resolveReferences();
+  }
+
+  /** Résout toutes les boîtes marquées, sans bloquer : le dessin se
+   * complète à l'arrivée des réponses ; les réponses d'un chargement
+   * périmé sont ignorées (jeton de génération). */
+  #resolveReferences(): void {
+    const generation = ++this.#resolveGeneration;
+    const hadContent = this.#resolved.size > 0;
+    this.#resolved = new Map();
+    const doc = this.#doc;
+    if (doc === null) {
+      return;
+    }
+    const model = doc.getModel();
+    const marked = model.boxes
+      .filter((box) => box.extend.contenu === 'reference');
+    if (marked.length === 0) {
+      if (hadContent) {
+        this.#render();
+      }
+      return;
+    }
+    this.#render();
+    const resolver = this.#schemaResolver;
+    const failed: string[] = [];
+    if (resolver === null) {
+      for (const box of marked) {
+        failed.push(box.id);
+        this.#emitError({
+          code: 'REFERENCE_UNRESOLVED',
+          message: 'aucun résolveur (schemaResolver) :'
+            + ' contenu non résolu',
+          id: box.id
+        });
+      }
+      this.#emitResolved(failed);
+      return;
+    }
+    let waiting = marked.length;
+    for (const box of marked) {
+      const reference = box.extend.reference;
+      Promise.resolve()
+        .then(() => {
+          if (reference === undefined) {
+            throw new Error("l'entrée d'annexe n'a pas de reference");
+          }
+          return resolver(reference);
+        })
+        .then((schema) => {
+          if (generation !== this.#resolveGeneration) {
+            return;
+          }
+          this.#resolved.set(box.id,
+            contentFromSchema(model.genre, box.id, schema));
+        })
+        .catch((error: unknown) => {
+          if (generation !== this.#resolveGeneration) {
+            return;
+          }
+          failed.push(box.id);
+          this.#emitError({
+            code: 'REFERENCE_UNRESOLVED',
+            message: `référence non résolue : ${ String(error) }`,
+            id: box.id
+          });
+        })
+        .then(() => {
+          if (generation !== this.#resolveGeneration) {
+            return;
+          }
+          waiting--;
+          this.#render();
+          if (waiting === 0) {
+            this.#emitResolved(failed);
+          }
+        });
+    }
+  }
+
+  /** Le modèle avec le contenu résolu des boîtes marquées — ce que
+   * voient le dessin et getModel(). getSource(), lui, n'écrit jamais
+   * ce contenu. */
+  #modelNow(): ClassModel | null {
+    if (this.#doc === null) {
+      return null;
+    }
+    const model = this.#doc.getModel();
+    if (this.#resolved.size === 0) {
+      return model;
+    }
+    return {
+      ...model,
+      boxes: model.boxes.map((box) => {
+        const content = this.#resolved.get(box.id);
+        if (content === undefined) {
+          return box;
+        }
+        return box.kind === 'class'
+          ? {
+            ...box,
+            label: content.label ?? box.label,
+            members: content.members
+          }
+          : {
+            ...box,
+            label: content.label ?? box.label,
+            attributes: content.attributes
+          };
+      })
+    };
+  }
+
+  /** Les items du modèle, contenu résolu compris (sélection). */
+  #itemsNow(): Item[] {
+    const model = this.#modelNow();
+    if (model === null) {
+      return [];
+    }
+    const items: Item[] = [];
+    for (const box of model.boxes) {
+      items.push(box);
+      items.push(...box.kind === 'class' ? box.members : box.attributes);
+    }
+    items.push(...model.relations, ...model.notes);
+    return items;
+  }
+
+  /** Refuse une modification du contenu résolu d'une boîte marquée
+   * (il appartient au schéma référencé). */
+  #assertNotLocked(id: string): void {
+    const sharp = id.indexOf('#');
+    const boxId = sharp === -1 ? null : id.slice(0, sharp);
+    if (boxId !== null && this.#isReferenced(boxId)) {
+      throw new UrbanClassError('REFERENCE_LOCKED',
+        `le contenu de ${ boxId } appartient au schéma référencé`,
+        { id });
+    }
+  }
+
+  #emitResolved(failed: string[]): void {
+    this.dispatchEvent(new CustomEvent(RESOLVED_EVENT, {
+      detail: { failed: [ ...failed ] },
+      bubbles: true,
+      composed: true
+    }));
+  }
+
+  // -------------------------------------------------------------------
   // Dessin
   // -------------------------------------------------------------------
 
   /** Mise en page courante (recalculée au besoin). */
   #layoutNow(): Layout | null {
-    if (this.#doc === null) {
+    const model = this.#modelNow();
+    if (this.#doc === null || model === null) {
       return null;
     }
-    const model = this.#doc.getModel();
     const positions = new Map<string, Position>();
     for (const box of model.boxes) {
       const position = this.#doc.positionOf(box.id);
@@ -779,7 +991,7 @@ export class UrbanClassElement extends HTMLElement {
       };
     } else {
       const layout = this.#layoutNow();
-      const model = this.#doc?.getModel() ?? null;
+      const model = this.#modelNow();
       state = {
         kind: 'diagram',
         svg: layout !== null && model !== null
@@ -1160,6 +1372,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#snapshot = this.#doc.getSource();
     this.#emitChange();
     this.#render();
+    this.#syncReferences();
   }
 
   // -------------------------------------------------------------------
@@ -1193,6 +1406,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#snapshot = this.#doc.getSource();
     this.#emitChange();
     this.#render();
+    this.#syncReferences();
   }
 
   #restore(state: ClassSource): void {
@@ -1208,6 +1422,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#emitChange();
     this.#emitHistory();
     this.#render();
+    this.#syncReferences();
   }
 
   undo(): void {
@@ -1309,6 +1524,7 @@ export class UrbanClassElement extends HTMLElement {
   /** Modifie un item : champs du modèle et/ou entrée d'annexe. */
   update(id: string, patch: Record<string, unknown>): void {
     this.#modify(() => {
+      this.#assertNotLocked(id);
       const doc = this.#doc!;
       const items = doc.getModelItems();
       const item = items.find((candidate) => candidate.id === id);
@@ -1440,6 +1656,11 @@ export class UrbanClassElement extends HTMLElement {
   ): string {
     let id = '';
     this.#modify(() => {
+      if (this.#isReferenced(boxId)) {
+        throw new UrbanClassError('REFERENCE_LOCKED',
+          `le contenu de ${ boxId } appartient au schéma référencé`,
+          { id: boxId });
+      }
       id = this.#doc!.insertMember(
         boxId, member as Parameters<
           UrbanClassDocument['insertMember']>[1], index);
@@ -1495,6 +1716,9 @@ export class UrbanClassElement extends HTMLElement {
       return;
     }
     this.#modify(() => {
+      for (const id of ids) {
+        this.#assertNotLocked(id);
+      }
       this.#doc!.remove(ids);
     });
     const kept = new Set(
@@ -1506,8 +1730,7 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   select(ids: string[]): void {
-    const items = this.#doc?.getModelItems() ?? [];
-    const known = new Set(items.map((item) => item.id));
+    const known = new Set(this.#itemsNow().map((item) => item.id));
     for (const id of ids) {
       if (!known.has(id)) {
         throw new UrbanClassError(
@@ -1570,7 +1793,7 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   getSelection(): Item[] {
-    const items = this.#doc?.getModelItems() ?? [];
+    const items = this.#itemsNow();
     return this.#selection
       .map((id) => items.find((item) => item.id === id))
       .filter((item): item is Item => item !== undefined);
