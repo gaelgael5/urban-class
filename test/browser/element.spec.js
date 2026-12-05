@@ -1672,3 +1672,147 @@ describe('déplacer une boîte (glisser-déposer et clavier, contrat :'
       .toEqual({ x: 24, y: 16 });
   });
 });
+
+describe('autoLayout : réorganiser tout ou une sélection (contrat :'
+  + ' comportements.reorganiser)', () => {
+  const MERMAID3 = 'classDiagram\n  class A\n  class B\n  class C\n';
+
+  const ready = async (element, source = { mermaid: MERMAID3 }) => {
+    element.setSource(source);
+    await expect.poll(() => element.shadowRoot
+      .querySelector('[data-item-id]')).not.toBeNull();
+  };
+
+  const rectOf = (element, id) => {
+    const rect = element.shadowRoot
+      .querySelector(`[data-item-id="${ id }"] rect`);
+    return rect === null ? null : {
+      x: Number(rect.getAttribute('x')),
+      y: Number(rect.getAttribute('y')),
+      width: Number(rect.getAttribute('width')),
+      height: Number(rect.getAttribute('height'))
+    };
+  };
+
+  const overlaps = (a, b) =>
+    a.x < b.x + b.width && b.x < a.x + a.width
+    && a.y < b.y + b.height && b.y < a.y + a.height;
+
+  const reorgButton = (element) => [ ...element.shadowRoot
+    .querySelectorAll('.urban-class-bar button') ]
+    .find((button) => button.textContent === 'Réorganiser');
+
+  const codeOf = (action) => {
+    try {
+      action();
+      return null;
+    } catch (error) {
+      return error.code ?? String(error);
+    }
+  };
+
+  it('autoLayout() sur un diagramme en désordre : plus aucun'
+    + ' chevauchement, positions écrites, annulable en une fois',
+  async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('A', { x: 16, y: 16 });
+    element.moveTo('B', { x: 16, y: 16 });
+    element.moveTo('C', { x: 16, y: 16 });
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    element.autoLayout();
+    expect(changes).toBe(1);
+    const items = element.getSource().extend.items;
+    for (const id of [ 'A', 'B', 'C' ]) {
+      expect(items[id].position).toBeDefined();
+      await expect.poll(() => rectOf(element, id))
+        .toMatchObject(items[id].position);
+    }
+    const rects = [ 'A', 'B', 'C' ].map((id) => rectOf(element, id));
+    expect(overlaps(rects[0], rects[1])).toBe(false);
+    expect(overlaps(rects[0], rects[2])).toBe(false);
+    expect(overlaps(rects[1], rects[2])).toBe(false);
+    element.undo();
+    const back = element.getSource().extend.items;
+    expect(back.A.position).toEqual({ x: 16, y: 16 });
+    expect(back.B.position).toEqual({ x: 16, y: 16 });
+    expect(back.C.position).toEqual({ x: 16, y: 16 });
+  });
+
+  it('autoLayout([C]) ne bouge que C, sans chevaucher les autres',
+    async () => {
+      const element = mount();
+      await ready(element);
+      element.moveTo('A', { x: 16, y: 16 });
+      element.moveTo('B', { x: 160, y: 16 });
+      element.moveTo('C', { x: 16, y: 16 });
+      element.autoLayout([ 'C' ]);
+      const items = element.getSource().extend.items;
+      expect(items.A.position).toEqual({ x: 16, y: 16 });
+      expect(items.B.position).toEqual({ x: 160, y: 16 });
+      expect(items.C.position).not.toEqual({ x: 16, y: 16 });
+      await expect.poll(() => rectOf(element, 'C'))
+        .toMatchObject(items.C.position);
+      const c = rectOf(element, 'C');
+      expect(overlaps(c, rectOf(element, 'A'))).toBe(false);
+      expect(overlaps(c, rectOf(element, 'B'))).toBe(false);
+    });
+
+  it('id inconnu → UNKNOWN_ID et rien ne bouge ; readonly →'
+    + ' READONLY', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('A', { x: 16, y: 16 });
+    const before = element.getSource();
+    expect(codeOf(() => element.autoLayout([ 'A', 'Fantome' ])))
+      .toBe('UNKNOWN_ID');
+    expect(element.getSource()).toEqual(before);
+    element.readonly = true;
+    expect(codeOf(() => element.autoLayout())).toBe('READONLY');
+    expect(element.getSource()).toEqual(before);
+  });
+
+  it('déterministe : deux diagrammes au même texte se rangent aux'
+    + ' mêmes positions', async () => {
+    const first = mount();
+    await ready(first, { mermaid: MERMAID });
+    first.autoLayout();
+    const second = mount();
+    await ready(second, { mermaid: MERMAID });
+    second.autoLayout();
+    expect(second.getSource().extend.items)
+      .toEqual(first.getSource().extend.items);
+  });
+
+  it('bouton « Réorganiser » : tout le diagramme sans sélection, la'
+    + ' sélection seule sinon ; inactif en readonly', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('A', { x: 16, y: 16 });
+    element.moveTo('B', { x: 160, y: 16 });
+    element.moveTo('C', { x: 16, y: 16 });
+    let changes = 0;
+    element.addEventListener('urban-class-change', () => changes++);
+    // sans sélection : tout est replacé
+    reorgButton(element).click();
+    expect(changes).toBe(1);
+    const all = element.getSource().extend.items;
+    // A et C étaient empilées : le rangement les sépare
+    expect(all.C.position).not.toEqual(all.A.position);
+    // avec sélection : seule la sélection bouge
+    element.moveTo('A', { x: 16, y: 16 });
+    element.moveTo('B', { x: 160, y: 16 });
+    element.moveTo('C', { x: 16, y: 16 });
+    element.select([ 'C' ]);
+    reorgButton(element).click();
+    const items = element.getSource().extend.items;
+    expect(items.A.position).toEqual({ x: 16, y: 16 });
+    expect(items.B.position).toEqual({ x: 160, y: 16 });
+    expect(items.C.position).not.toEqual({ x: 16, y: 16 });
+    // readonly : bouton inactif
+    element.readonly = true;
+    await expect.poll(() => reorgButton(element).disabled)
+      .toBe(true);
+  });
+});

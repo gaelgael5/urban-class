@@ -252,6 +252,7 @@ comportements:
     geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien"
   membres: "double-clic sur une ligne de membre : édition sur place du texte de la ligne en syntaxe Mermaid (ex. « +String nom », « string id PK ») ; Entrée valide, Échap annule ; un bouton + en bas de la boîte sélectionnée ajoute une ligne ; Suppr sur un membre sélectionné le retire"
   placement_auto: "graphe en couches ; héritage et réalisation orientés vers le haut (genre class) ; sans chevauchement ; déterministe : le même texte donne les mêmes positions"
+  reorganiser: "un bouton « Réorganiser » dans la barre replace tout le diagramme, ou la sélection si elle n'est pas vide, par autoLayout (même moteur que le placement automatique) ; inactif en lecture seule"
   boite_a_outils:
     contenu: "classe ou entité, note (class seulement), relation"
     geste: "cliquer un outil l'arme (Échap ou re-clic désarme) ; Classe/Entité et Note : le clic suivant sur le dessin pose l'élément à cet endroit (position écrite dans l'annexe), avec un nom par défaut unique (Classe1…, ENTITE1…), sélectionné, le nom (ou le texte de la note) en édition sur place ; Relation : arme le tracé — appui sur une boîte puis glisser, sans poignée ni Alt"
