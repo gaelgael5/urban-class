@@ -6,7 +6,31 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
-### Parseurs classDiagram et erDiagram, réécriture sans perte
+### Rendu SVG du diagramme de classes
+(ticket « Rendu SVG du diagramme de classes »)
+
+- Moteur de dessin maison (pas de Mermaid.js), partagé par les deux
+  genres : mise en page déterministe par couches (l'héritage pointe
+  vers le haut, deux rendus du même texte donnent les mêmes
+  positions), aucun chevauchement de boîtes, routage orthogonal des
+  liens qui contourne les boîtes, notes reliées en pointillé.
+- Les positions de l'annexe sont respectées au pixel ; une boîte
+  placée ne bouge plus quand le diagramme change ; les boîtes sans
+  position sont placées sous les boîtes épinglées, et leurs positions
+  calculées ne sont écrites dans l'annexe qu'à la prochaine
+  modification.
+- Boîte de classe à trois compartiments (annotation «…», nom en gras,
+  attributs, méthodes ; compartiment vide masqué), membres en police à
+  chasse fixe, statique souligné, abstrait en italique.
+- Les 8 types de relation du contrat avec leur marqueur UML (triangle
+  creux, losange plein/creux côté « tout », flèche ouverte, traits
+  pleins ou pointillés), cardinalités près des extrémités, libellé au
+  milieu du lien sur un halo lisible.
+- Thème par variables CSS `--urban-class-*` : le dessin à l'écran
+  référence les variables (changement de thème à chaud), l'export les
+  résout.
+- Chaque élément du SVG porte `data-item-id` ; les lignes non
+  interprétées sont signalées par un repère discret.
 (tickets « Parseur classDiagram » et « Parseur erDiagram »)
 
 - Parseur CST des deux genres : chaque ligne d'origine est conservée
