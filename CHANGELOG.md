@@ -6,6 +6,22 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Rendu SVG du diagramme entité-relation
+(ticket « Rendu SVG du diagramme entité-relation »)
+
+- Boîte entité : en-tête au nom en gras, table alignée type | nom |
+  clés (type en grisé, clés PK/FK/UK en gras accentué), commentaire
+  d'attribut en infobulle ; une entité sans attribut se dessine en
+  en-tête seul ; une entité de 40 attributs reste lisible, une ligne
+  par attribut.
+- Pattes de corbeau aux deux extrémités : barre (un) ou patte
+  (plusieurs) au plus près de la boîte, barre (un) ou rond (zéro) en
+  second — les quatre cardinalités du contrat ; relation identifiante
+  en trait plein, non identifiante en pointillé ; libellé au milieu.
+- Placement : le côté « un » au-dessus du côté « plusieurs » ; mêmes
+  règles d'annexe et de positions que le genre class (moteur partagé,
+  livré au ticket précédent).
+
 ### Rendu SVG du diagramme de classes
 (ticket « Rendu SVG du diagramme de classes »)
 
