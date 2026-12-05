@@ -1181,12 +1181,13 @@ export class UrbanClassElement extends HTMLElement {
     return id;
   }
 
-  /** Ajoute une relation entre deux boîtes existantes — défauts du
-   * contrat : association (class), exactly-one → zero-or-more (er).
+  /** Ajoute une relation entre deux boîtes existantes — nommées, ou
+   * désignées par `{ cle }` (reference.cle d'annexe, unique). Défauts
+   * du contrat : association (class), exactly-one → zero-or-more (er).
    * Rend l'id de la relation. */
   insertRelation(spec: {
-    from: string;
-    to: string;
+    from: string | { cle: string };
+    to: string | { cle: string };
     type?: ClassRelationType;
     label?: string;
     cardinality?: { from?: string | null; to?: string | null };

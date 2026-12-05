@@ -325,6 +325,45 @@ describe('insertion et retrait (contrat : insertBox, insertMember,'
       .toEqual({ from: 'exactly-one', to: 'zero-or-more' });
   });
 
+  it('insertRelation par clef d’objet : { cle } résolu par'
+    + ' reference.cle de l’annexe', () => {
+    const element = mount();
+    element.setSource({
+      mermaid: MERMAID,
+      extend: {
+        version: 1,
+        items: {
+          Client: { reference: { cle: 'client', type: 'json-schema' } },
+          Commande: { reference: { cle: 'commande', type: 'json-schema' } }
+        }
+      }
+    });
+    const id = element.insertRelation({
+      from: { cle: 'client' }, to: { cle: 'commande' },
+      type: 'composition'
+    });
+    expect(id).toMatch(/^r-/);
+    expect(element.getSource().mermaid)
+      .toContain('  Client *-- Commande');
+    // mélange accepté : nom d'un côté, clef de l'autre
+    element.insertRelation({ from: 'Commande', to: { cle: 'client' } });
+    expect(element.getSource().mermaid)
+      .toContain('  Commande --> Client');
+    // clef inconnue → UNKNOWN_ID, rien d'écrit
+    const avant = element.getSource().mermaid;
+    expect(codeOf(() => element.insertRelation(
+      { from: { cle: 'fantome' }, to: 'Client' }))).toBe('UNKNOWN_ID');
+    expect(element.getSource().mermaid).toBe(avant);
+    // clef portée par deux boîtes → DUPLICATE_ID, rien d'écrit
+    element.update('Commande', {
+      extend: { reference: { cle: 'client', type: 'json-schema' } }
+    });
+    const double = element.getSource().mermaid;
+    expect(codeOf(() => element.insertRelation(
+      { from: { cle: 'client' }, to: 'Client' }))).toBe('DUPLICATE_ID');
+    expect(element.getSource().mermaid).toBe(double);
+  });
+
   it('insertNote rattache à une boîte ; GENRE_MISMATCH en er', () => {
     const element = mount();
     element.setSource({ mermaid: MERMAID });

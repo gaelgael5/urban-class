@@ -179,7 +179,7 @@ methodes:
   "updateDiagram({ extend })": "comme urban-sequence"
   "insertBox({ id, label?, position? })": "classe (genre class) ou entité (genre er)"
   "insertMember(boxId, member, index?)": ""
-  "insertRelation({ from, to, type?, label?, cardinality? })": "type par défaut : association (class) ; exactly-one / zero-or-more (er)"
+  "insertRelation({ from, to, type?, label?, cardinality? })": "from/to : nom de boîte, ou { cle } résolu par reference.cle de l'annexe (introuvable → UNKNOWN_ID, portée par plusieurs boîtes → DUPLICATE_ID) ; type par défaut : association (class) ; exactly-one / zero-or-more (er)"
   "insertNote({ for?, text, position? })": "genre class"
   "remove(ids)": "retirer une boîte retire ses relations"
   "moveTo(id, { x, y })": "position d'une boîte ou d'une note, aimantée sur grid"

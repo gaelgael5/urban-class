@@ -1013,22 +1013,43 @@ export class UrbanClassDocument {
     return `${ boxId }#${ this.#memberRank(boxId, child) }`;
   }
 
-  /** Ajoute une relation entre deux boîtes existantes. Rend son id. */
+  /** Résout une extrémité de relation : nom de boîte, ou `{ cle }`
+   * vers la boîte dont l'annexe porte `reference.cle` (unique). */
+  #resolveEnd(end: string | { cle: string }, boxes: Set<string>): string {
+    if (typeof end === 'string') {
+      if (!boxes.has(end)) {
+        throw new UrbanClassError(
+          'UNKNOWN_ID', `boîte inconnue : ${ end }`, { id: end });
+      }
+      return end;
+    }
+    const cle = end.cle;
+    const found = [ ...boxes ].filter((id) =>
+      this.#extend.items[id]?.reference?.cle === cle);
+    if (found.length === 0) {
+      throw new UrbanClassError('UNKNOWN_ID',
+        `aucune boîte ne porte la clef : ${ cle }`, { id: cle });
+    }
+    if (found.length > 1) {
+      throw new UrbanClassError('DUPLICATE_ID',
+        `plusieurs boîtes portent la clef : ${ cle }`, { id: cle });
+    }
+    return found[0];
+  }
+
+  /** Ajoute une relation entre deux boîtes existantes — nommées, ou
+   * désignées par `{ cle }` (reference.cle d'annexe). Rend son id. */
   insertRelation(spec: {
-    from: string;
-    to: string;
+    from: string | { cle: string };
+    to: string | { cle: string };
     type?: ClassRelationType;
     label?: string;
     cardinality?: { from?: string | null; to?: string | null };
     identifying?: boolean;
   }): string {
     const boxes = this.#boxIds();
-    for (const end of [ spec.from, spec.to ]) {
-      if (!boxes.has(end)) {
-        throw new UrbanClassError(
-          'UNKNOWN_ID', `boîte inconnue : ${ end }`, { id: end });
-      }
-    }
+    const from = this.#resolveEnd(spec.from, boxes);
+    const to = this.#resolveEnd(spec.to, boxes);
     if (this.#parsed.genre === 'class') {
       /** Jeton canonique de chaque type, `from` à gauche. */
       const TOKENS: Record<ClassRelationType, string> = {
@@ -1049,18 +1070,18 @@ export class UrbanClassDocument {
       }
       this.touch();
       const id = generateId('relation', this.#parsed.seenIds,
-        `insert:${ spec.from } ${ arrow } ${ spec.to }`);
+        `insert:${ from } ${ arrow } ${ to }`);
       const node: ClassRelationNode = {
         kind: 'relation',
         raw: '',
         indent: '  ',
         idTag: { raw: null, id, regenerated: false },
-        left: spec.from,
-        right: spec.to,
+        left: from,
+        right: to,
         arrow,
         type,
-        from: spec.from,
-        to: spec.to,
+        from,
+        to,
         leftCard: spec.cardinality?.from ?? null,
         rightCard: spec.cardinality?.to ?? null,
         label: spec.label ?? '',
@@ -1084,14 +1105,14 @@ export class UrbanClassDocument {
     }
     this.touch();
     const id = generateId('relation', this.#parsed.seenIds,
-      `insert:${ spec.from } -- ${ spec.to }`);
+      `insert:${ from } -- ${ to }`);
     const node: ErRelationNode = {
       kind: 'errelation',
       raw: '',
       indent: '  ',
       idTag: { raw: null, id, regenerated: false },
-      from: spec.from,
-      to: spec.to,
+      from,
+      to,
       fromCard,
       toCard,
       identifying: spec.identifying ?? true,

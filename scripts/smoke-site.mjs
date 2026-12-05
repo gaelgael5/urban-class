@@ -198,6 +198,20 @@ server.listen(0, async () => {
     check('le document garde la propriété exclue',
       (await textOf('source-mermaid')).includes('string pays'));
 
+    // relation par clefs d'objet : les deux boîtes déposées portent
+    // leur clef de schéma en référence d'annexe
+    await drop('facture');
+    await page.evaluate(() => {
+      document.getElementById('editeur').insertRelation({
+        from: { cle: 'https://exemple.ossie/schemas/facture.json' },
+        to: { cle: 'https://exemple.ossie/schemas/adresse.json' },
+        label: 'adressée à'
+      });
+    });
+    check('insertRelation accepte des clefs d’objet ({ cle })',
+      (await textOf('source-mermaid'))
+        .includes('FACTURE ||--o{ ADRESSE : "adressée à"'));
+
     // déposer un objet déjà présent : signalé, rien d'inséré
     await drop('produit');
     check('déposer un objet déjà présent le signale (DUPLICATE_ID)',

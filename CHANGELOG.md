@@ -6,6 +6,17 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### insertRelation par clef d'objet
+(epic « Objets référencés » — ajout mineur au contrat)
+
+- `insertRelation({ from, to, … })` : `from` et `to` acceptent, en
+  plus du nom de boîte, `{ cle: "…" }`, résolu par la référence
+  d'annexe des boîtes (`items.<id>.reference.cle`). Clef introuvable
+  → `UNKNOWN_ID` ; clef portée par plusieurs boîtes → `DUPLICATE_ID`
+  (on ne devine jamais) ; mélange nom / clef accepté. Le smoke du
+  site relie deux objets déposés depuis la boîte à outils par leurs
+  clefs de schéma.
+
 ### Libellé éditable, édition sur place, propriétés exclues
 (suite du ticket « Sélection, propriétés et références »)
 
