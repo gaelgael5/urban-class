@@ -324,6 +324,15 @@ button.actif {
 
 .grille-ajouter { margin-top: 8px; }
 
+.grille-exclusions { display: grid; gap: 4px; }
+
+.grille-exclusion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
 .grille-erreur {
   margin-top: 8px;
   color: var(--erreur);

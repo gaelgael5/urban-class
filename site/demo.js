@@ -210,9 +210,50 @@ function createPropertyGrid(root) {
       fields.push({ control: inputs.cle, sync });
     };
 
+    // propriétés affichées d'un objet référencé : les décochées sont
+    // exclues du dessin (annexe proprietes_exclues), le document les
+    // garde — l'objet peut montrer tout, ou tout sauf une liste
+    const exclusionBlock = (members) => {
+      if (members.length === 0 || item.extend?.reference === undefined) {
+        return null;
+      }
+      const list = el('div', { className: 'grille-exclusions' });
+      const read = (it) => new Set(it.extend?.proprietes_exclues ?? []);
+      const commitExclusions = () => {
+        const exclues = [ ...list.querySelectorAll('input') ]
+          .filter((input) => !input.checked)
+          .map((input) => input.dataset.nom);
+        commit({ extend: {
+          proprietes_exclues: exclues.length === 0 ? null : exclues
+        } });
+      };
+      const excluded = read(item);
+      for (const member of members) {
+        const box = el('input', { type: 'checkbox', disabled: readOnly,
+          checked: !excluded.has(member.name) });
+        box.dataset.nom = member.name;
+        box.addEventListener('change', commitExclusions);
+        list.append(el('label', { className: 'grille-exclusion' },
+          box, member.name));
+      }
+      fields.push({ control: list, sync: (it) => {
+        const now = read(it);
+        for (const input of list.querySelectorAll('input')) {
+          if (!input.contains(document.activeElement)) {
+            input.checked = !now.has(input.dataset.nom);
+          }
+        }
+      } });
+      return el('div', {},
+        el('div', { className: 'grille-sous-titre' },
+          'Propriétés affichées (les décochées restent dans le document)'),
+        list);
+    };
+    let extra = null;
+
     fixed('Identifiant', item.id);
     if (item.kind === 'class') {
-      fixed('Libellé', item.label);
+      text('Libellé', (it) => it.label, (value) => ({ label: value }));
       if (item.annotation !== null) {
         fixed('Annotation', '«' + item.annotation + '»');
       }
@@ -224,10 +265,12 @@ function createPropertyGrid(root) {
       }
       fixed('Membres', String(item.members.length));
       referenceFields();
+      extra = exclusionBlock(item.members);
     } else if (item.kind === 'entity') {
-      fixed('Libellé', item.label);
+      text('Libellé', (it) => it.label, (value) => ({ label: value }));
       fixed('Attributs', String(item.attributes.length));
       referenceFields();
+      extra = exclusionBlock(item.attributes);
     } else if (item.kind === 'attribute' || item.kind === 'method') {
       if (item.visibility !== null && item.visibility !== undefined) {
         fixed('Visibilité',
@@ -284,10 +327,15 @@ function createPropertyGrid(root) {
       (value) => ({ extend: { description: value === '' ? null : value } }),
       { multiline: true });
 
-    root.replaceChildren(
+    const children = [
       el('div', { className: 'grille-titre' },
         KIND_LABELS[item.kind] ?? item.kind),
-      rows, error);
+      rows
+    ];
+    if (extra !== null) {
+      children.push(extra);
+    }
+    root.replaceChildren(...children, error);
   };
 
   /** Rien n'est sélectionné : propriétés du diagramme entier, ici

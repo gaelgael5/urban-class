@@ -35,6 +35,9 @@ export interface ExtendEntry {
   description?: string;
   reference?: HostReference;
   icon?: string;
+  /** Boîte : noms des membres ou attributs masqués au dessin (le
+   * document les garde ; vide ou absent = tout montrer). */
+  proprietes_exclues?: string[];
   [key: string]: unknown;
 }
 

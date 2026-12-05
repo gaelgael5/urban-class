@@ -41,7 +41,7 @@ import type {
   NoteNode,
   ParseSuccess
 } from './parse.ts';
-import { decodeEntities, encodeText } from './text.ts';
+import { decodeEntities, encodeQuoted, encodeText } from './text.ts';
 
 /** Un membre analysé depuis son texte Mermaid. */
 interface ParsedMember {
@@ -586,7 +586,7 @@ export class UrbanClassDocument {
   #classHeader(node: ClassDeclNode): string {
     const generic = node.generic !== null ? `~${ node.generic }~` : '';
     const label = node.label !== null
-      ? `["${ encodeText(node.label) }"]`
+      ? `["${ encodeQuoted(node.label) }"]`
       : '';
     const open = node.hasBlock ? ' {' : '';
     return `${ node.indent }class ${ node.name }${ generic }${ label }${
@@ -606,7 +606,7 @@ export class UrbanClassDocument {
   }
 
   #noteLine(node: NoteNode): string {
-    const text = encodeText(node.text);
+    const text = encodeQuoted(node.text);
     return node.for !== null
       ? `${ node.indent }note for ${ node.for } "${ text }"`
       : `${ node.indent }note "${ text }"`;
@@ -617,7 +617,7 @@ export class UrbanClassDocument {
       ? ''
       : node.labelBare
         ? `[${ node.label }]`
-        : `["${ encodeText(node.label) }"]`;
+        : `["${ encodeQuoted(node.label) }"]`;
     const open = node.hasBlock ? ' {' : '';
     return `${ node.indent }${ node.name }${ label }${ open }`;
   }
@@ -625,7 +625,7 @@ export class UrbanClassDocument {
   #attributeLine(node: AttributeNode): string {
     const keys = node.keys.length > 0 ? ` ${ node.keys.join(', ') }` : '';
     const comment = node.comment !== null
-      ? ` "${ encodeText(node.comment) }"`
+      ? ` "${ encodeQuoted(node.comment) }"`
       : '';
     return `${ node.indent }${ node.type } ${ node.name }${ keys }${
       comment }`;
@@ -634,7 +634,7 @@ export class UrbanClassDocument {
   #erRelationLine(node: ErRelationNode): string {
     const label = node.labelQuoted || /\s/.test(node.label)
       || node.label === ''
-      ? `"${ encodeText(node.label) }"`
+      ? `"${ encodeQuoted(node.label) }"`
       : encodeText(node.label);
     if (node.notation === 'text') {
       const CARD_TEXT: Record<string, string> = {
@@ -734,6 +734,72 @@ export class UrbanClassDocument {
     this.touch();
     node.label = label;
     node.dirty = true;
+  }
+
+  /** Modifie le libellé d'une boîte (update(id, { label })) ; vide :
+   * le libellé disparaît et la boîte affiche son nom. */
+  setBoxLabel(id: string, label: string): void {
+    if (!this.#boxIds().has(id)) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `boîte inconnue : ${ id }`, { id });
+    }
+    const value = label === '' || label === id ? null : label;
+    const decls: Array<ClassDeclNode | EntityNode> = [];
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        if ((node.kind === 'class' || node.kind === 'entity')
+          && node.name === id) {
+          decls.push(node);
+        } else if (node.kind === 'namespace') {
+          walk(node.children);
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+
+    if (decls.length === 0) {
+      // boîte implicite (extrémité de relation) : le libellé demande
+      // une déclaration
+      if (value === null) {
+        return;
+      }
+      this.touch();
+      if (this.#parsed.genre === 'class') {
+        this.#parsed.nodes.push({
+          kind: 'class', raw: '', indent: '  ', name: id, label: value,
+          generic: null, hasBlock: false, children: [], closeRaw: null,
+          dirty: true
+        } satisfies ClassDeclNode);
+      } else {
+        (this.#parsed.nodes as ErCstNode[]).push({
+          kind: 'entity', raw: '', indent: '  ', name: id, label: value,
+          labelBare: false, hasBlock: false, children: [],
+          closeRaw: null, dirty: true
+        } satisfies EntityNode);
+      }
+      return;
+    }
+
+    this.touch();
+    const labeled = decls.filter((decl) => decl.label !== null);
+    if (value === null) {
+      // retirer : partout où il est écrit
+      for (const decl of labeled) {
+        decl.label = null;
+        decl.dirty = true;
+      }
+      return;
+    }
+    // le modèle retient le dernier libellé rencontré : écrire sur la
+    // dernière déclaration qui en porte un, sinon sur la première
+    const target = labeled.length > 0
+      ? labeled[labeled.length - 1]
+      : decls[0];
+    target.label = value;
+    if (target.kind === 'entity') {
+      target.labelBare = false;
+    }
+    target.dirty = true;
   }
 
   /** Modifie le texte d'une note (update(id, { text })). */

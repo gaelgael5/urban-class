@@ -21,3 +21,12 @@ export function decodeEntities(text: string): string {
 export function encodeText(text: string): string {
   return text.replace(/;/g, '#59;');
 }
+
+/** Encode un texte écrit ENTRE GUILLEMETS dans le Mermaid stocké
+ * (libellé de boîte, note, libellé de relation er, commentaire
+ * d'attribut) : comme encodeText, plus `"` → `#34;`, sinon le
+ * guillemet saisi fermerait la chaîne. Relu par decodeEntities des
+ * deux côtés (TS et Python). */
+export function encodeQuoted(text: string): string {
+  return encodeText(text).replace(/"/g, '#34;');
+}

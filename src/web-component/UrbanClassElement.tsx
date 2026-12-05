@@ -22,7 +22,9 @@ import {
 import { UrbanClassDocument } from '../model/document.ts';
 import { normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
-import { layoutDiagram, type Layout } from '../render/layout.ts';
+import {
+  FONT_SIZE, NAME_FONT_SIZE, layoutDiagram, type Layout
+} from '../render/layout.ts';
 import { createMeasurer } from '../render/measure.ts';
 import {
   livePalette, resolvedPalette
@@ -122,6 +124,19 @@ const STYLE = `
   flex: 1;
   overflow: auto;
   min-height: 0;
+  position: relative;
+}
+.urban-class-inline {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 2;
+  padding: 0 6px;
+  border: 1px solid var(--uc-accent);
+  border-radius: 3px;
+  outline: none;
+  background: var(--uc-surface);
+  color: var(--uc-text);
+  font-family: var(--uc-font);
 }
 .urban-class-diagram { line-height: 0; }
 .urban-class-diagram [data-item-id] { cursor: pointer; }
@@ -160,6 +175,19 @@ interface SourceError {
   line?: number;
 }
 
+/** Éditeur sur place (double-clic) : libellé d'une boîte ou texte
+ * d'une note, positionné sur le dessin aux coordonnées écran. */
+interface InlineEditView {
+  id: string;
+  value: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fontSize: number;
+  bold: boolean;
+}
+
 interface ViewState {
   kind: 'waiting' | 'diagram' | 'source';
   svg: string;
@@ -169,6 +197,7 @@ interface ViewState {
   sourceText: string;
   sourceError: SourceError | null;
   readOnly: boolean;
+  inline: InlineEditView | null;
 }
 
 interface ViewProps {
@@ -177,10 +206,15 @@ interface ViewProps {
   onZoom: (action: 'in' | 'out' | '100' | 'fit-width' | 'fit-all') => void;
   onPick: (id: string | null, additive: boolean) => void;
   onEscape: () => void;
+  onEdit: (id: string | null) => void;
+  onInlineCommit: (value: string) => void;
+  onInlineCancel: () => void;
 }
 
-function View({ state, onSourceInput, onZoom, onPick, onEscape }: ViewProps):
-  React.JSX.Element {
+function View({
+  state, onSourceInput, onZoom, onPick, onEscape, onEdit,
+  onInlineCommit, onInlineCancel
+}: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
       <div className="urban-class-root">
@@ -257,7 +291,47 @@ function View({ state, onSourceInput, onZoom, onPick, onEscape }: ViewProps):
           onPick(hit?.getAttribute('data-item-id') ?? null,
             event.ctrlKey || event.metaKey);
         }}
+        onDoubleClick={(event) => {
+          const hit = (event.target as Element)
+            .closest?.('[data-item-id]');
+          onEdit(hit?.getAttribute('data-item-id') ?? null);
+        }}
       >
+        {state.inline !== null && (
+          <input
+            key={state.inline.id}
+            className="urban-class-inline"
+            defaultValue={state.inline.value}
+            aria-label="Édition sur place"
+            style={{
+              left: state.inline.x,
+              top: state.inline.y,
+              width: state.inline.width,
+              height: state.inline.height,
+              fontSize: state.inline.fontSize,
+              fontWeight: state.inline.bold ? 700 : 400
+            }}
+            ref={(node) => {
+              if (node !== null && node.getRootNode() instanceof ShadowRoot
+                && (node.getRootNode() as ShadowRoot).activeElement
+                  !== node) {
+                node.focus();
+                node.select();
+              }
+            }}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter') {
+                onInlineCommit(event.currentTarget.value);
+              } else if (event.key === 'Escape') {
+                onInlineCancel();
+              }
+            }}
+            onBlur={(event) => onInlineCommit(event.target.value)}
+          />
+        )}
         <div
           className="urban-class-diagram"
           // le SVG est produit par le composant lui-même (render/svg.ts)
@@ -309,6 +383,9 @@ export class UrbanClassElement extends HTMLElement {
   #zoomMode: ZoomMode = 'fit-all';
   #layout: Layout | null = null;
   #selection: string[] = [];
+  /** Édition sur place en cours (double-clic) : id de la boîte dont
+   * on édite le libellé, ou de la note dont on édite le texte. */
+  #inline: { id: string } | null = null;
   #undoStack: ClassSource[] = [];
   #redoStack: ClassSource[] = [];
   #snapshot: ClassSource | null = null;
@@ -466,6 +543,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#redoStack = [];
     this.#emittedOrphans = new Set();
     this.#selection = [];
+    this.#inline = null;
     this.#hasSource = true;
     this.#text = source.mermaid;
 
@@ -612,7 +690,8 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: '',
         sourceError: null,
-        readOnly: this.readonly
+        readOnly: this.readonly,
+        inline: null
       };
     } else if (this.#view === 'source') {
       state = {
@@ -623,7 +702,8 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: this.#pendingText ?? this.#currentText(),
         sourceError: this.#sourceError,
-        readOnly: this.readonly
+        readOnly: this.readonly,
+        inline: null
       };
     } else {
       const layout = this.#layoutNow();
@@ -639,7 +719,8 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: '',
         sourceError: this.#sourceError,
-        readOnly: this.readonly
+        readOnly: this.readonly,
+        inline: this.#inlineView(layout, model)
       };
     }
     this.#root.render(
@@ -649,8 +730,113 @@ export class UrbanClassElement extends HTMLElement {
         onZoom={(action) => this.#onZoomAction(action)}
         onPick={(id, additive) => this.#pick(id, additive)}
         onEscape={() => this.#clearSelection()}
+        onEdit={(id) => this.#beginEdit(id)}
+        onInlineCommit={(value) => this.#endEdit(value)}
+        onInlineCancel={() => this.#endEdit(null)}
       />
     );
+  }
+
+  /** L'éditeur sur place à dessiner, aux coordonnées écran (zoom). */
+  #inlineView(
+    layout: Layout | null,
+    model: ClassModel | null
+  ): InlineEditView | null {
+    const editing = this.#inline;
+    if (editing === null || layout === null || model === null) {
+      return null;
+    }
+    const target = layout.boxes.get(editing.id);
+    const box = model.boxes.find(
+      (candidate) => candidate.id === editing.id);
+    const note = model.notes.find(
+      (candidate) => candidate.id === editing.id);
+    if (target === undefined || (box === undefined && note === undefined)) {
+      this.#inline = null;
+      return null;
+    }
+    const zoom = this.#zoom;
+    const base = {
+      id: editing.id,
+      x: target.rect.x * zoom,
+      y: target.rect.y * zoom,
+      width: Math.max(90, target.rect.width * zoom)
+    };
+    return note !== undefined
+      ? {
+        ...base,
+        value: note.text,
+        height: target.rect.height * zoom,
+        fontSize: FONT_SIZE * zoom,
+        bold: false
+      }
+      : {
+        ...base,
+        value: box!.label,
+        height: target.headerHeight * zoom,
+        fontSize: NAME_FONT_SIZE * zoom,
+        bold: true
+      };
+  }
+
+  /** Double-clic sur le dessin : édition sur place du libellé d'une
+   * boîte ou du texte d'une note (contrat, comportements
+   * repris_d_urban_sequence) ; les membres viendront avec le ticket
+   * « Éditer les membres sur le dessin ». */
+  #beginEdit(id: string | null): void {
+    if (id === null || this.readonly || this.#doc === null) {
+      return;
+    }
+    const model = this.#doc.getModel();
+    const editable = model.boxes.some((box) => box.id === id)
+      || model.notes.some((note) => note.id === id);
+    if (!editable) {
+      return;
+    }
+    this.#inline = { id };
+    this.#render();
+  }
+
+  /** Fin d'édition sur place : valide (`value`) ou abandonne (null). */
+  #endEdit(value: string | null): void {
+    const editing = this.#inline;
+    this.#inline = null;
+    if (editing === null) {
+      return;
+    }
+    if (value === null) {
+      this.#render();
+      return;
+    }
+    const model = this.#doc?.getModel();
+    const box = model?.boxes.find(
+      (candidate) => candidate.id === editing.id);
+    const note = model?.notes.find(
+      (candidate) => candidate.id === editing.id);
+    try {
+      if (note !== undefined && value !== note.text) {
+        this.update(editing.id, { text: value });
+        return;
+      }
+      if (box !== undefined) {
+        const next = value.trim();
+        const display = next === '' || next === box.id ? box.id : next;
+        if (display !== box.label) {
+          this.update(editing.id, { label: next });
+          return;
+        }
+      }
+      this.#render();
+    } catch (error) {
+      this.#render();
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code,
+          message: error.message,
+          id: error.id
+        });
+      }
+    }
   }
 
   // -------------------------------------------------------------------
@@ -866,8 +1052,12 @@ export class UrbanClassElement extends HTMLElement {
       }
       const { label, text, extend, position, ...rest } = patch;
       void rest;
-      if (typeof label === 'string' && item.kind === 'relation') {
-        doc.setRelationLabel(id, label);
+      if (typeof label === 'string') {
+        if (item.kind === 'relation') {
+          doc.setRelationLabel(id, label);
+        } else if (item.kind === 'class' || item.kind === 'entity') {
+          doc.setBoxLabel(id, label);
+        }
       }
       if (typeof text === 'string' && item.kind === 'note') {
         doc.setNoteText(id, text);

@@ -116,6 +116,18 @@ server.listen(0, async () => {
         .querySelectorAll('[data-selected]').length);
     check('l’élément cliqué est surligné dans le dessin',
       highlighted > 0);
+
+    // le libellé s'édite dans la grille (update(id, { label }))
+    await page.evaluate(() => {
+      const label = [ ...document.querySelectorAll('#grille label') ]
+        .find((candidate) => candidate.textContent === 'Libellé');
+      const input = document.getElementById(label.htmlFor);
+      input.value = 'Client fidèle';
+      input.dispatchEvent(new Event('change'));
+    });
+    check('le libellé s’édite dans la grille (update(id, { label }))',
+      (await textOf('source-mermaid'))
+        .includes('class Client["Client fidèle"]'));
     await page.keyboard.press('Escape');
     await page.click('[data-onglet="mermaid"]');
 
@@ -164,11 +176,46 @@ server.listen(0, async () => {
       (await visiblePanels()).join(',') === 'proprietes'
       && (await textOf('grille')).includes('Entité'));
 
+    // objet référencé : décocher une propriété l'exclut du dessin
+    const adresseRows = () => page.evaluate(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]').length);
+    const avantExclusion = await adresseRows();
+    check('la grille d’un objet référencé liste ses propriétés'
+      + ' affichées',
+      (await textOf('grille')).includes('Propriétés affichées')
+      && avantExclusion > 0);
+    await page.evaluate(() => {
+      document.querySelector('#grille input[data-nom="pays"]').click();
+    });
+    await page.waitForFunction((expected) =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]')
+        .length === expected, avantExclusion - 1);
+    check('décocher une propriété l’exclut du dessin'
+      + ' (annexe proprietes_exclues)',
+      (await textOf('source-annexe')).includes('proprietes_exclues'));
+    check('le document garde la propriété exclue',
+      (await textOf('source-mermaid')).includes('string pays'));
+
     // déposer un objet déjà présent : signalé, rien d'inséré
     await drop('produit');
     check('déposer un objet déjà présent le signale (DUPLICATE_ID)',
       (await textOf('messages')).includes('déjà dans le diagramme')
       && !(await textOf('source-mermaid')).includes('PRODUIT["Produit"]'));
+
+    // double-clic sur une boîte : l'éditeur sur place s'ouvre
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="CLIENT"]')
+        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-inline') !== null);
+    check('double-clic sur une boîte : le libellé s’édite sur place',
+      true);
+    await page.keyboard.press('Escape');
 
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {

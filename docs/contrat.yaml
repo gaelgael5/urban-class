@@ -96,6 +96,7 @@ formats:
             cle: <clé>
             type: <type>
             nom: <nom lisible>        # facultatif
+          proprietes_exclues: [<nom>, …]   # boîte : membres ou attributs masqués au dessin (le document les garde ; vide ou absent = tout montrer)
     positions:
       ecriture: une position est écrite quand l'utilisateur déplace une boîte, ou par autoLayout ; une boîte sans position est placée automatiquement à l'affichage, en mémoire, et sa position est écrite à la prochaine modification (même principe que les identifiants)
       stabilite: ajouter, retirer ou renommer une boîte ne déplace jamais une boîte qui a déjà une position

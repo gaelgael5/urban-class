@@ -6,6 +6,26 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Libellé éditable, édition sur place, propriétés exclues
+(suite du ticket « Sélection, propriétés et références »)
+
+- `update(id, { label })` modifie le libellé d'une classe ou d'une
+  entité (`class X["…"]`) ; un libellé vide (ou égal au nom) le
+  retire ; un guillemet saisi s'écrit `#34;` dans le Mermaid stocké
+  (relu à l'identique en TypeScript et en Python). Dans la grille du
+  site, le libellé n'est plus en lecture seule.
+- Édition sur place : double-clic sur une boîte → son libellé
+  s'édite dans le dessin ; double-clic sur une note (jaune) → son
+  texte. Entrée valide, Échap abandonne, `readonly` n'ouvre rien.
+  Les membres s'éditeront avec le ticket « Éditer les membres sur le
+  dessin ».
+- Annexe (ajout mineur au contrat) :
+  `items.<id>.proprietes_exclues: [noms]` — un objet (notamment
+  référencé vers un vrai objet de l'hôte) montre toutes ses
+  propriétés, ou tout sauf cette liste : les exclues disparaissent du
+  dessin et de l'export mais restent dans le document et le modèle.
+  La grille du site les coche et décoche sur les objets référencés.
+
 ### Site de démonstration : boîte à outils JSON Schema
 
 - Colonne « Boîte à outils » à gauche (démo seulement) : des objets

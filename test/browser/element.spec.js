@@ -389,6 +389,123 @@ describe('insertion et retrait (contrat : insertBox, insertMember,'
   });
 });
 
+describe('libellés et propriétés exclues', () => {
+  it("update(id, { label }) écrit le libellé d'une boîte, l'encode"
+    + ' entre guillemets, et le vide le retire', () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    element.update('Commande', { label: 'Vente "flash"' });
+    expect(element.getSource().mermaid)
+      .toContain('  class Commande["Vente #34;flash#34;"]');
+    expect(element.getModel().boxes
+      .find((box) => box.id === 'Commande').label).toBe('Vente "flash"');
+
+    element.update('Commande', { label: '' });
+    expect(element.getSource().mermaid).toContain('\n  class Commande\n');
+    expect(element.getModel().boxes
+      .find((box) => box.id === 'Commande').label).toBe('Commande');
+  });
+
+  it("l'annexe proprietes_exclues masque des membres au dessin sans"
+    + ' toucher le document', async () => {
+    const element = mount();
+    element.setSource({
+      mermaid: MERMAID,
+      extend: {
+        version: 1,
+        items: { Client: { proprietes_exclues: [ 'nom' ] } }
+      }
+    });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+    // masqué au dessin…
+    expect(element.shadowRoot.innerHTML)
+      .not.toContain('data-item-id="Client#0"');
+    // …mais toujours dans le document et le modèle
+    expect(element.getSource().mermaid).toContain('+String nom');
+    const client = element.getModel().boxes
+      .find((box) => box.id === 'Client');
+    expect(client.members.length).toBe(1);
+    expect(client.extend.proprietes_exclues).toEqual([ 'nom' ]);
+    // tout réafficher : l'entrée disparaît
+    element.update('Client', { extend: { proprietes_exclues: null } });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client#0"');
+  });
+});
+
+describe("édition sur place (double-clic, contrat : comportements"
+  + ' repris d’urban-sequence)', () => {
+  const ready = async (element, mermaid = MERMAID) => {
+    element.setSource({ mermaid });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id=');
+  };
+  const dblclickOn = (element, id) => {
+    element.shadowRoot.querySelector(`[data-item-id="${ id }"]`)
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  };
+  const inlineInput = (element) =>
+    element.shadowRoot.querySelector('.urban-class-inline');
+  const openEditor = async (element, id) => {
+    dblclickOn(element, id);
+    await expect.poll(() => inlineInput(element) !== null).toBe(true);
+    return inlineInput(element);
+  };
+
+  it('double-clic sur une boîte : le libellé s’édite sur place,'
+    + ' Entrée valide', async () => {
+    const element = mount();
+    await ready(element);
+    const input = await openEditor(element, 'Client');
+    expect(input.value).toBe('Client');
+    input.value = 'Client fidèle';
+    input.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true
+    }));
+    await expect.poll(() => inlineInput(element)).toBeNull();
+    expect(element.getSource().mermaid)
+      .toContain('class Client["Client fidèle"] {');
+  });
+
+  it('double-clic sur une note (jaune) : le texte s’édite sur place',
+    async () => {
+      const element = mount();
+      await ready(element,
+        'classDiagram\n  class A\n  note for A "hello"\n');
+      const note = element.getModel().notes[0];
+      const input = await openEditor(element, note.id);
+      expect(input.value).toBe('hello');
+      input.value = 'bonjour';
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', bubbles: true
+      }));
+      await expect.poll(() => element.getModel().notes[0].text)
+        .toBe('bonjour');
+      expect(element.getSource().mermaid)
+        .toContain('note for A "bonjour"');
+    });
+
+  it('Échap abandonne sans modifier ; readonly n’ouvre pas l’éditeur',
+    async () => {
+      const element = mount();
+      await ready(element);
+      const before = element.getSource().mermaid;
+      const input = await openEditor(element, 'Client');
+      input.value = 'Perdu';
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', bubbles: true
+      }));
+      await expect.poll(() => inlineInput(element)).toBeNull();
+      expect(element.getSource().mermaid).toBe(before);
+
+      element.readonly = true;
+      dblclickOn(element, 'Client');
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(inlineInput(element)).toBeNull();
+    });
+});
+
 describe('sélection au clic', () => {
   const ready = async (element) => {
     element.setSource({ mermaid: MERMAID });
