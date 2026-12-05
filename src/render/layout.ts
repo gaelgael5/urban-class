@@ -112,6 +112,22 @@ function fontOf(size: number, family: string, bold = false): string {
   return `${ bold ? '700 ' : '' }${ size }px ${ family }`;
 }
 
+/** Membres ou attributs visibles d'une boîte : l'annexe peut en
+ * exclure par nom (`items.<id>.proprietes_exclues` — contrat,
+ * formats.annexe). Le document les garde, le dessin les masque. */
+function visibleOf<T extends { name: string }>(
+  members: T[],
+  extend: { proprietes_exclues?: unknown }
+): T[] {
+  const excluded = extend.proprietes_exclues;
+  if (!Array.isArray(excluded) || excluded.length === 0) {
+    return members;
+  }
+  const hidden = new Set(
+    excluded.filter((name) => typeof name === 'string'));
+  return members.filter((member) => !hidden.has(member.name));
+}
+
 /** Texte affiché d'un membre de classe (syntaxe UML). */
 export function memberDisplayText(member: {
   visibility: string | null;
@@ -145,7 +161,7 @@ function measureClassBox(
     : null;
   const attributes: MemberLineBox[] = [];
   const methods: MemberLineBox[] = [];
-  for (const member of box.members) {
+  for (const member of visibleOf(box.members, box.extend)) {
     const line: MemberLineBox = {
       id: member.id,
       text: memberDisplayText(member),
@@ -202,7 +218,8 @@ function measureEntityBox(
   monoFamily: string
 ): BoxLayout {
   const mono = fontOf(FONT_SIZE, monoFamily);
-  const rows: AttributeRow[] = entity.attributes.map((attribute) => ({
+  const rows: AttributeRow[] = visibleOf(
+    entity.attributes, entity.extend).map((attribute) => ({
     id: attribute.id,
     type: attribute.type,
     name: attribute.name,

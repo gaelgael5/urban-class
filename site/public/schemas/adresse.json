@@ -1,0 +1,17 @@
+{
+  "$id": "https://exemple.ossie/schemas/adresse.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Adresse",
+  "description": "Adresse postale de livraison ou de facturation.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "x-keys": [ "PK" ] },
+    "client_id": { "type": "string", "format": "uuid",
+      "x-keys": [ "FK" ], "description": "le client" },
+    "rue": { "type": "string" },
+    "code_postal": { "type": "string" },
+    "ville": { "type": "string" },
+    "pays": { "type": "string" }
+  },
+  "required": [ "id", "rue", "ville" ]
+}

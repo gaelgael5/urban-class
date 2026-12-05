@@ -3,13 +3,20 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import {
   CHANGE_EVENT,
+  CONNECT_EVENT,
   HISTORY_EVENT,
+  RESOLVED_EVENT,
+  SELECT_EVENT,
+  TOOL_EVENT,
   ZOOM_EVENT,
   type ClassExtend,
   type ClassModel,
+  type ClassRelationType,
   type ClassSource,
   type Item,
+  type ItemTool,
   type Position,
+  type SchemaResolverDelegate,
   type ZoomMode
 } from '../contract/types.ts';
 import {
@@ -20,7 +27,12 @@ import {
 import { UrbanClassDocument } from '../model/document.ts';
 import { normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
-import { layoutDiagram, type Layout } from '../render/layout.ts';
+import {
+  contentFromSchema, type ResolvedContent
+} from '../model/reference.ts';
+import {
+  FONT_SIZE, NAME_FONT_SIZE, layoutDiagram, type Layout
+} from '../render/layout.ts';
 import { createMeasurer } from '../render/measure.ts';
 import {
   livePalette, resolvedPalette
@@ -102,6 +114,11 @@ const STYLE = `
   cursor: pointer;
 }
 .urban-class-bar button:hover { border-color: var(--uc-accent); }
+.urban-class-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  border-color: var(--uc-border);
+}
 .urban-class-zoom-level {
   font-size: 12px;
   color: var(--uc-muted);
@@ -120,8 +137,85 @@ const STYLE = `
   flex: 1;
   overflow: auto;
   min-height: 0;
+  position: relative;
+}
+.urban-class-inline {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 2;
+  padding: 0 6px;
+  border: 1px solid var(--uc-accent);
+  border-radius: 3px;
+  outline: none;
+  background: var(--uc-surface);
+  color: var(--uc-text);
+  font-family: var(--uc-font);
 }
 .urban-class-diagram { line-height: 0; }
+.urban-class-diagram [data-item-id] { cursor: pointer; }
+.urban-class-diagram .uc-affordances { opacity: 0; }
+.urban-class-diagram .uc-handle {
+  cursor: crosshair;
+  touch-action: none;
+}
+.urban-class-diagram .uc-tools-toggle { cursor: pointer; }
+.urban-class-diagram g[data-item-id]:hover + .uc-affordances,
+.urban-class-diagram g[data-selected] + .uc-affordances,
+.urban-class-diagram .uc-affordances:hover { opacity: 1; }
+.urban-class-tools {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--uc-border);
+  border-radius: 4px;
+  background: var(--uc-surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+.urban-class-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  color: var(--uc-text);
+  cursor: pointer;
+}
+.urban-class-tools button:hover {
+  border-color: var(--uc-accent);
+  color: var(--uc-accent);
+}
+.urban-class-tools button svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.urban-class-connect-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+.urban-class-diagram g[data-selected] > rect {
+  stroke: var(--uc-accent);
+  stroke-width: 2;
+}
+.urban-class-diagram g[data-selected] > polyline {
+  stroke: var(--uc-accent);
+  stroke-width: 2;
+}
+.urban-class-diagram text[data-selected],
+.urban-class-diagram g[data-selected] > text {
+  fill: var(--uc-accent);
+}
 .urban-class-source {
   flex: 1;
   width: 100%;
@@ -145,6 +239,37 @@ interface SourceError {
   line?: number;
 }
 
+/** Éditeur sur place (double-clic) : libellé d'une boîte ou texte
+ * d'une note, positionné sur le dessin aux coordonnées écran. */
+interface InlineEditView {
+  id: string;
+  value: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fontSize: number;
+  bold: boolean;
+}
+
+/** Flèche provisoire d'un tracé de relation en cours, en
+ * coordonnées écran (zoom appliqué). */
+interface ConnectView {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** Panneau des outils d'objet (itemTools) déplié par le chevron,
+ * aux coordonnées écran, à droite de la boîte. */
+interface ToolsPanelView {
+  id: string;
+  x: number;
+  y: number;
+  tools: ItemTool[];
+}
+
 interface ViewState {
   kind: 'waiting' | 'diagram' | 'source';
   svg: string;
@@ -154,16 +279,37 @@ interface ViewState {
   sourceText: string;
   sourceError: SourceError | null;
   readOnly: boolean;
+  inline: InlineEditView | null;
+  connect: ConnectView | null;
+  tools: ToolsPanelView | null;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 interface ViewProps {
   state: ViewState;
   onSourceInput: (text: string) => void;
   onZoom: (action: 'in' | 'out' | '100' | 'fit-width' | 'fit-all') => void;
+  onPick: (id: string | null, additive: boolean) => void;
+  onEscape: () => void;
+  onEdit: (id: string | null) => void;
+  onInlineCommit: (value: string) => void;
+  onInlineCancel: () => void;
+  onConnectDown: (event: React.PointerEvent) => void;
+  onConnectMove: (event: React.PointerEvent) => void;
+  onConnectUp: (event: React.PointerEvent) => void;
+  onConnectCancel: () => void;
+  onToolsToggle: (id: string) => void;
+  onTool: (name: string, id: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
 }
 
-function View({ state, onSourceInput, onZoom }: ViewProps):
-  React.JSX.Element {
+function View({
+  state, onSourceInput, onZoom, onPick, onEscape, onEdit,
+  onInlineCommit, onInlineCancel, onConnectDown, onConnectMove,
+  onConnectUp, onConnectCancel, onToolsToggle, onTool, onUndo, onRedo
+}: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
       <div className="urban-class-root">
@@ -200,9 +346,16 @@ function View({ state, onSourceInput, onZoom }: ViewProps):
       </div>
     );
   }
+  const tools = state.tools;
   return (
     <div className="urban-class-root">
       <div className="urban-class-bar">
+        <button type="button" title="Annuler (Ctrl+Z)"
+          disabled={!state.canUndo || state.readOnly}
+          onClick={onUndo}>↶</button>
+        <button type="button" title="Rétablir (Ctrl+Maj+Z)"
+          disabled={!state.canRedo || state.readOnly}
+          onClick={onRedo}>↷</button>
         <button type="button" title="Zoom arrière"
           onClick={() => onZoom('out')}>−</button>
         <span className="urban-class-zoom-level">
@@ -226,7 +379,129 @@ function View({ state, onSourceInput, onZoom }: ViewProps):
           {state.sourceError.message}
         </div>
       )}
-      <div className="urban-class-scroll">
+      <div
+        className="urban-class-scroll"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            onEscape();
+            return;
+          }
+          if ((event.ctrlKey || event.metaKey) && !state.readOnly) {
+            const key = event.key.toLowerCase();
+            if (key === 'z') {
+              event.preventDefault();
+              if (event.shiftKey) {
+                onRedo();
+              } else {
+                onUndo();
+              }
+            } else if (key === 'y') {
+              event.preventDefault();
+              onRedo();
+            }
+          }
+        }}
+        onPointerDown={onConnectDown}
+        onPointerMove={onConnectMove}
+        onPointerUp={onConnectUp}
+        onPointerCancel={onConnectCancel}
+        onClick={(event) => {
+          const toggle = (event.target as Element)
+            .closest?.('[data-tools-for]');
+          if (toggle !== null && toggle !== undefined) {
+            onToolsToggle(toggle.getAttribute('data-tools-for') ?? '');
+            return;
+          }
+          const hit = (event.target as Element)
+            .closest?.('[data-item-id]');
+          onPick(hit?.getAttribute('data-item-id') ?? null,
+            event.ctrlKey || event.metaKey);
+        }}
+        onDoubleClick={(event) => {
+          const hit = (event.target as Element)
+            .closest?.('[data-item-id]');
+          onEdit(hit?.getAttribute('data-item-id') ?? null);
+        }}
+      >
+        {state.inline !== null && (
+          <input
+            key={state.inline.id}
+            className="urban-class-inline"
+            defaultValue={state.inline.value}
+            aria-label="Édition sur place"
+            style={{
+              left: state.inline.x,
+              top: state.inline.y,
+              width: state.inline.width,
+              height: state.inline.height,
+              fontSize: state.inline.fontSize,
+              fontWeight: state.inline.bold ? 700 : 400
+            }}
+            ref={(node) => {
+              if (node !== null && node.getRootNode() instanceof ShadowRoot
+                && (node.getRootNode() as ShadowRoot).activeElement
+                  !== node) {
+                node.focus();
+                node.select();
+              }
+            }}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter') {
+                onInlineCommit(event.currentTarget.value);
+              } else if (event.key === 'Escape') {
+                onInlineCancel();
+              }
+            }}
+            onBlur={(event) => onInlineCommit(event.target.value)}
+          />
+        )}
+        {tools !== null && (
+          <div
+            className="urban-class-tools"
+            style={{ left: tools.x, top: tools.y }}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {tools.tools.map((tool) => (
+              <button
+                key={tool.name}
+                type="button"
+                title={tool.label}
+                aria-label={tool.label}
+                onClick={() => onTool(tool.name, tools.id)}
+                // l'icône SVG vient de l'hôte (propriété itemTools)
+                dangerouslySetInnerHTML={{ __html: tool.svg }}
+              />
+            ))}
+          </div>
+        )}
+        {state.connect !== null && (
+          <svg
+            className="urban-class-connect-overlay"
+            width={state.svgWidth * state.zoom}
+            height={state.svgHeight * state.zoom}
+          >
+            <defs>
+              <marker id="uc-connect-arrow" viewBox="0 0 10 10"
+                refX="9" refY="5" markerWidth="7" markerHeight="7"
+                orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z"
+                  fill="var(--uc-accent)" />
+              </marker>
+            </defs>
+            <line
+              x1={state.connect.x1} y1={state.connect.y1}
+              x2={state.connect.x2} y2={state.connect.y2}
+              stroke="var(--uc-accent)" strokeWidth={1.5}
+              strokeDasharray="5 3"
+              markerEnd="url(#uc-connect-arrow)" />
+          </svg>
+        )}
         <div
           className="urban-class-diagram"
           // le SVG est produit par le composant lui-même (render/svg.ts)
@@ -278,6 +553,33 @@ export class UrbanClassElement extends HTMLElement {
   #zoomMode: ZoomMode = 'fit-all';
   #layout: Layout | null = null;
   #selection: string[] = [];
+  /** Édition sur place en cours (double-clic) : id de la boîte dont
+   * on édite le libellé, ou de la note dont on édite le texte. */
+  #inline: { id: string } | null = null;
+  /** Tracé de relation en cours (poignée ou Alt+appui), en
+   * coordonnées diagramme (indépendantes du zoom). */
+  #connect: {
+    from: string;
+    pointerId: number;
+    start: Position;
+    at: Position;
+    moved: boolean;
+  } | null = null;
+  /** Le clic qui suit un tracé ne doit pas toucher la sélection. */
+  #suppressClick = false;
+  /** Outils d'objet injectés par l'hôte (proprietes.itemTools). */
+  #itemTools: ItemTool[] = [];
+  /** Panneau d'outils ouvert : id de la boîte, ou null (fermé). */
+  #tools: { id: string } | null = null;
+  /** Délégué de résolution des boîtes `contenu: reference`. */
+  #schemaResolver: SchemaResolverDelegate | null = null;
+  /** Contenu résolu, par id de boîte (jamais écrit sur le disque). */
+  #resolved = new Map<string, ResolvedContent>();
+  /** Jeton de génération : les réponses d'un chargement périmé sont
+   * ignorées. */
+  #resolveGeneration = 0;
+  /** Dernier état (boîtes marquées + références) déjà résolu. */
+  #referenceSignature = '';
   #undoStack: ClassSource[] = [];
   #redoStack: ClassSource[] = [];
   #snapshot: ClassSource | null = null;
@@ -394,6 +696,42 @@ export class UrbanClassElement extends HTMLElement {
     this.setAttribute('undo-depth', String(value));
   }
 
+  /** Délégué facultatif (contrat : delegues.schemaResolver), posé une
+   * fois par l'hôte : résout la `reference` d'annexe d'une boîte
+   * marquée `contenu: reference` en objet JSON Schema. */
+  get schemaResolver(): SchemaResolverDelegate | null {
+    return this.#schemaResolver;
+  }
+
+  set schemaResolver(value: SchemaResolverDelegate | null) {
+    this.#schemaResolver = typeof value === 'function' ? value : null;
+    this.#syncReferences({ force: true });
+  }
+
+  /** Outils d'objet injectés par l'hôte (contrat :
+   * proprietes.itemTools) : un chevron au coin haut-droit d'une boîte
+   * survolée ou sélectionnée les déplie — un clic émet
+   * urban-class-tool, l'action appartient à l'hôte. */
+  get itemTools(): ItemTool[] {
+    return [ ...this.#itemTools ];
+  }
+
+  set itemTools(value: ItemTool[]) {
+    this.#itemTools = Array.isArray(value)
+      ? value
+        .filter((tool) => typeof tool?.name === 'string'
+          && typeof tool.label === 'string'
+          && typeof tool.svg === 'string')
+        .map((tool) => ({
+          name: tool.name, label: tool.label, svg: tool.svg
+        }))
+      : [];
+    if (this.#itemTools.length === 0) {
+      this.#tools = null;
+    }
+    this.#render();
+  }
+
   get canUndo(): boolean {
     return this.#undoStack.length > 0;
   }
@@ -434,6 +772,10 @@ export class UrbanClassElement extends HTMLElement {
     this.#undoStack = [];
     this.#redoStack = [];
     this.#emittedOrphans = new Set();
+    this.#selection = [];
+    this.#inline = null;
+    this.#connect = null;
+    this.#tools = null;
     this.#hasSource = true;
     this.#text = source.mermaid;
 
@@ -449,6 +791,9 @@ export class UrbanClassElement extends HTMLElement {
     this.#load(source.mermaid, extend, { emitChange: false });
     this.#snapshot = this.#doc?.getSource() ?? null;
     this.#emitHistory();
+    // forcé : recharger le même texte re-résout (bouton « Recharger »
+    // de l'hôte = re-setSource)
+    this.#syncReferences({ force: true });
   }
 
   /** → { mermaid, extend } — réécriture sans perte. */
@@ -463,11 +808,12 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   getModel(): ClassModel {
-    if (this.#doc === null) {
+    const model = this.#modelNow();
+    if (model === null) {
       throw new UrbanClassError(
         'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
     }
-    return this.#doc.getModel();
+    return model;
   }
 
   /** Parse `text` et remplace le document ; rend true si chargé. */
@@ -514,15 +860,197 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   // -------------------------------------------------------------------
+  // Boîtes par référence (contrat : comportements.contenu_reference)
+  // -------------------------------------------------------------------
+
+  /** Vrai si la boîte tire son contenu de sa référence d'annexe. */
+  #isReferenced(boxId: string): boolean {
+    return this.#doc?.extendOf(boxId).contenu === 'reference';
+  }
+
+  /** L'état des boîtes marquées (ids + références) : quand il change,
+   * tout se résout à nouveau. */
+  #markedSignature(): string {
+    if (this.#doc === null) {
+      return '';
+    }
+    const marked: string[] = [];
+    for (const box of this.#doc.getModel().boxes) {
+      if (box.extend.contenu === 'reference') {
+        marked.push(`${ box.id }\u0000${
+          JSON.stringify(box.extend.reference ?? null) }`);
+      }
+    }
+    return marked.sort().join('\n');
+  }
+
+  /** Relance la résolution si les boîtes marquées ont changé (appelé
+   * après chaque chargement ou modification). */
+  #syncReferences(options: { force?: boolean } = {}): void {
+    const signature = this.#markedSignature();
+    if (options.force !== true
+      && signature === this.#referenceSignature) {
+      return;
+    }
+    this.#referenceSignature = signature;
+    this.#resolveReferences();
+  }
+
+  /** Résout toutes les boîtes marquées, sans bloquer : le dessin se
+   * complète à l'arrivée des réponses ; les réponses d'un chargement
+   * périmé sont ignorées (jeton de génération). */
+  #resolveReferences(): void {
+    const generation = ++this.#resolveGeneration;
+    const hadContent = this.#resolved.size > 0;
+    this.#resolved = new Map();
+    const doc = this.#doc;
+    if (doc === null) {
+      return;
+    }
+    const model = doc.getModel();
+    const marked = model.boxes
+      .filter((box) => box.extend.contenu === 'reference');
+    if (marked.length === 0) {
+      if (hadContent) {
+        this.#render();
+      }
+      return;
+    }
+    this.#render();
+    const resolver = this.#schemaResolver;
+    const failed: string[] = [];
+    if (resolver === null) {
+      for (const box of marked) {
+        failed.push(box.id);
+        this.#emitError({
+          code: 'REFERENCE_UNRESOLVED',
+          message: 'aucun résolveur (schemaResolver) :'
+            + ' contenu non résolu',
+          id: box.id
+        });
+      }
+      this.#emitResolved(failed);
+      return;
+    }
+    let waiting = marked.length;
+    for (const box of marked) {
+      const reference = box.extend.reference;
+      Promise.resolve()
+        .then(() => {
+          if (reference === undefined) {
+            throw new Error("l'entrée d'annexe n'a pas de reference");
+          }
+          return resolver(reference);
+        })
+        .then((schema) => {
+          if (generation !== this.#resolveGeneration) {
+            return;
+          }
+          this.#resolved.set(box.id,
+            contentFromSchema(model.genre, box.id, schema));
+        })
+        .catch((error: unknown) => {
+          if (generation !== this.#resolveGeneration) {
+            return;
+          }
+          failed.push(box.id);
+          this.#emitError({
+            code: 'REFERENCE_UNRESOLVED',
+            message: `référence non résolue : ${ String(error) }`,
+            id: box.id
+          });
+        })
+        .then(() => {
+          if (generation !== this.#resolveGeneration) {
+            return;
+          }
+          waiting--;
+          this.#render();
+          if (waiting === 0) {
+            this.#emitResolved(failed);
+          }
+        });
+    }
+  }
+
+  /** Le modèle avec le contenu résolu des boîtes marquées — ce que
+   * voient le dessin et getModel(). getSource(), lui, n'écrit jamais
+   * ce contenu. */
+  #modelNow(): ClassModel | null {
+    if (this.#doc === null) {
+      return null;
+    }
+    const model = this.#doc.getModel();
+    if (this.#resolved.size === 0) {
+      return model;
+    }
+    return {
+      ...model,
+      boxes: model.boxes.map((box) => {
+        const content = this.#resolved.get(box.id);
+        if (content === undefined) {
+          return box;
+        }
+        return box.kind === 'class'
+          ? {
+            ...box,
+            label: content.label ?? box.label,
+            members: content.members
+          }
+          : {
+            ...box,
+            label: content.label ?? box.label,
+            attributes: content.attributes
+          };
+      })
+    };
+  }
+
+  /** Les items du modèle, contenu résolu compris (sélection). */
+  #itemsNow(): Item[] {
+    const model = this.#modelNow();
+    if (model === null) {
+      return [];
+    }
+    const items: Item[] = [];
+    for (const box of model.boxes) {
+      items.push(box);
+      items.push(...box.kind === 'class' ? box.members : box.attributes);
+    }
+    items.push(...model.relations, ...model.notes);
+    return items;
+  }
+
+  /** Refuse une modification du contenu résolu d'une boîte marquée
+   * (il appartient au schéma référencé). */
+  #assertNotLocked(id: string): void {
+    const sharp = id.indexOf('#');
+    const boxId = sharp === -1 ? null : id.slice(0, sharp);
+    if (boxId !== null && this.#isReferenced(boxId)) {
+      throw new UrbanClassError('REFERENCE_LOCKED',
+        `le contenu de ${ boxId } appartient au schéma référencé`,
+        { id });
+    }
+  }
+
+  #emitResolved(failed: string[]): void {
+    this.dispatchEvent(new CustomEvent(RESOLVED_EVENT, {
+      detail: { failed: [ ...failed ] },
+      bubbles: true,
+      composed: true
+    }));
+  }
+
+  // -------------------------------------------------------------------
   // Dessin
   // -------------------------------------------------------------------
 
   /** Mise en page courante (recalculée au besoin). */
   #layoutNow(): Layout | null {
-    if (this.#doc === null) {
+    const model = this.#modelNow();
+    if (this.#doc === null || model === null) {
       return null;
     }
-    const model = this.#doc.getModel();
     const positions = new Map<string, Position>();
     for (const box of model.boxes) {
       const position = this.#doc.positionOf(box.id);
@@ -580,7 +1108,12 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: '',
         sourceError: null,
-        readOnly: this.readonly
+        readOnly: this.readonly,
+        inline: null,
+        connect: null,
+        tools: null,
+        canUndo: false,
+        canRedo: false
       };
     } else if (this.#view === 'source') {
       state = {
@@ -591,23 +1124,35 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: this.#pendingText ?? this.#currentText(),
         sourceError: this.#sourceError,
-        readOnly: this.readonly
+        readOnly: this.readonly,
+        inline: null,
+        connect: null,
+        tools: null,
+        canUndo: false,
+        canRedo: false
       };
     } else {
       const layout = this.#layoutNow();
-      const model = this.#doc?.getModel() ?? null;
+      const model = this.#modelNow();
       state = {
         kind: 'diagram',
         svg: layout !== null && model !== null
           ? renderDiagram(model, layout, livePalette(),
-            this.#unknownCount())
+            this.#unknownCount(), new Set(this.#selection),
+            !this.readonly,
+            !this.readonly && this.#itemTools.length > 0)
           : '',
         svgWidth: layout?.width ?? 0,
         svgHeight: layout?.height ?? 0,
         zoom: this.#zoom,
         sourceText: '',
         sourceError: this.#sourceError,
-        readOnly: this.readonly
+        readOnly: this.readonly,
+        inline: this.#inlineView(layout, model),
+        connect: this.#connectView(),
+        tools: this.#toolsView(layout),
+        canUndo: this.canUndo,
+        canRedo: this.canRedo
       };
     }
     this.#root.render(
@@ -615,8 +1160,366 @@ export class UrbanClassElement extends HTMLElement {
         state={state}
         onSourceInput={(text) => this.#onSourceInput(text)}
         onZoom={(action) => this.#onZoomAction(action)}
+        onPick={(id, additive) => this.#pick(id, additive)}
+        onEscape={() => this.#onEscape()}
+        onEdit={(id) => this.#beginEdit(id)}
+        onInlineCommit={(value) => this.#endEdit(value)}
+        onInlineCancel={() => this.#endEdit(null)}
+        onConnectDown={(event) => this.#connectDown(event)}
+        onConnectMove={(event) => this.#connectMove(event)}
+        onConnectUp={(event) => this.#connectUp(event)}
+        onConnectCancel={() => this.#connectCancel()}
+        onToolsToggle={(id) => this.#toggleTools(id)}
+        onTool={(name, id) => this.#runTool(name, id)}
+        onUndo={() => this.undo()}
+        onRedo={() => this.redo()}
       />
     );
+  }
+
+  /** L'éditeur sur place à dessiner, aux coordonnées écran (zoom). */
+  #inlineView(
+    layout: Layout | null,
+    model: ClassModel | null
+  ): InlineEditView | null {
+    const editing = this.#inline;
+    if (editing === null || layout === null || model === null) {
+      return null;
+    }
+    const target = layout.boxes.get(editing.id);
+    const box = model.boxes.find(
+      (candidate) => candidate.id === editing.id);
+    const note = model.notes.find(
+      (candidate) => candidate.id === editing.id);
+    if (target === undefined || (box === undefined && note === undefined)) {
+      this.#inline = null;
+      return null;
+    }
+    const zoom = this.#zoom;
+    const base = {
+      id: editing.id,
+      x: target.rect.x * zoom,
+      y: target.rect.y * zoom,
+      width: Math.max(90, target.rect.width * zoom)
+    };
+    return note !== undefined
+      ? {
+        ...base,
+        value: note.text,
+        height: target.rect.height * zoom,
+        fontSize: FONT_SIZE * zoom,
+        bold: false
+      }
+      : {
+        ...base,
+        value: box!.label,
+        height: target.headerHeight * zoom,
+        fontSize: NAME_FONT_SIZE * zoom,
+        bold: true
+      };
+  }
+
+  /** Double-clic sur le dessin : édition sur place du libellé d'une
+   * boîte ou du texte d'une note (contrat, comportements
+   * repris_d_urban_sequence) ; les membres viendront avec le ticket
+   * « Éditer les membres sur le dessin ». */
+  #beginEdit(id: string | null): void {
+    if (id === null || this.readonly || this.#doc === null) {
+      return;
+    }
+    const model = this.#doc.getModel();
+    const editable = model.boxes.some((box) => box.id === id)
+      || model.notes.some((note) => note.id === id);
+    if (!editable) {
+      return;
+    }
+    this.#inline = { id };
+    this.#render();
+  }
+
+  /** Fin d'édition sur place : valide (`value`) ou abandonne (null). */
+  #endEdit(value: string | null): void {
+    const editing = this.#inline;
+    this.#inline = null;
+    if (editing === null) {
+      return;
+    }
+    if (value === null) {
+      this.#render();
+      return;
+    }
+    const model = this.#doc?.getModel();
+    const box = model?.boxes.find(
+      (candidate) => candidate.id === editing.id);
+    const note = model?.notes.find(
+      (candidate) => candidate.id === editing.id);
+    try {
+      if (note !== undefined && value !== note.text) {
+        this.update(editing.id, { text: value });
+        return;
+      }
+      if (box !== undefined) {
+        const next = value.trim();
+        const display = next === '' || next === box.id ? box.id : next;
+        if (display !== box.label) {
+          this.update(editing.id, { label: next });
+          return;
+        }
+      }
+      this.#render();
+    } catch (error) {
+      this.#render();
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code,
+          message: error.message,
+          id: error.id
+        });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // Tracé de relation (contrat : urban-class-connect, annulable)
+  // -------------------------------------------------------------------
+
+  /** Coordonnées diagramme (indépendantes du zoom) d'un pointeur. */
+  #diagramPoint(
+    event: { clientX: number; clientY: number }
+  ): Position | null {
+    const scroll = this.shadowRoot?.querySelector('.urban-class-scroll');
+    if (!(scroll instanceof HTMLElement)) {
+      return null;
+    }
+    const rect = scroll.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left + scroll.scrollLeft) / this.#zoom,
+      y: (event.clientY - rect.top + scroll.scrollTop) / this.#zoom
+    };
+  }
+
+  /** L'id de boîte derrière un id d'item (`Boite#2` → `Boite`),
+   * null si l'id ne désigne pas une boîte. */
+  #boxOf(id: string): string | null {
+    const model = this.#doc?.getModel();
+    if (model === undefined) {
+      return null;
+    }
+    const boxId = id.includes('#') ? id.slice(0, id.indexOf('#')) : id;
+    return model.boxes.some((box) => box.id === boxId) ? boxId : null;
+  }
+
+  /** Départ d'un tracé : la poignée d'une boîte, ou Alt+appui sur la
+   * boîte elle-même. readonly : inerte (pas de poignées non plus). */
+  #connectDown(event: React.PointerEvent): void {
+    this.#suppressClick = false;
+    if (this.readonly || this.#doc === null || this.#view !== 'diagram') {
+      return;
+    }
+    const target = event.target as Element;
+    let from = target.closest?.('.uc-handle')
+      ?.getAttribute('data-connect-from') ?? null;
+    if (from === null && event.altKey) {
+      const hit = target.closest?.('[data-item-id]');
+      const id = hit?.getAttribute('data-item-id') ?? null;
+      from = id === null ? null : this.#boxOf(id);
+    }
+    if (from === null) {
+      return;
+    }
+    const at = this.#diagramPoint(event);
+    if (at === null) {
+      return;
+    }
+    event.preventDefault();
+    try {
+      (event.currentTarget as Element)
+        .setPointerCapture(event.pointerId);
+    } catch {
+      // pointeur synthétique (tests) : pas de capture, les événements
+      // arrivent quand même par bouillonnement
+    }
+    this.#connect = {
+      from, pointerId: event.pointerId, start: at, at, moved: false
+    };
+    this.#render();
+  }
+
+  #connectMove(event: React.PointerEvent): void {
+    const connect = this.#connect;
+    if (connect === null || event.pointerId !== connect.pointerId) {
+      return;
+    }
+    const at = this.#diagramPoint(event);
+    if (at === null) {
+      return;
+    }
+    connect.at = at;
+    connect.moved = true;
+    this.#render();
+  }
+
+  /** Relâché : sur une boîte → urban-class-connect ; dans le vide →
+   * rien. Le clic qui suit ne touche pas la sélection. */
+  #connectUp(event: React.PointerEvent): void {
+    const connect = this.#connect;
+    if (connect === null || event.pointerId !== connect.pointerId) {
+      return;
+    }
+    this.#connect = null;
+    this.#suppressClick = true;
+    // cible : l'élément sous le pointeur (la capture ramène tous les
+    // événements sur le conteneur) ou, à défaut, la cible directe
+    const target = event.target as Element;
+    let hit = target.closest?.('.uc-handle, [data-item-id]') ?? null;
+    if (hit === null) {
+      const under = this.shadowRoot
+        ?.elementFromPoint(event.clientX, event.clientY) ?? null;
+      hit = under?.closest?.('.uc-handle, [data-item-id]') ?? null;
+    }
+    const id = hit === null
+      ? null
+      : hit.getAttribute('data-connect-from')
+        ?? hit.getAttribute('data-item-id');
+    const to = id === null ? null : this.#boxOf(id);
+    this.#render();
+    if (to !== null) {
+      this.#finishConnect(connect.from, to);
+    }
+  }
+
+  #connectCancel(): void {
+    if (this.#connect === null) {
+      return;
+    }
+    this.#connect = null;
+    this.#suppressClick = true;
+    this.#render();
+  }
+
+  /** Échap : referme le panneau d'outils, sinon abandonne le tracé
+   * en cours, sinon vide la sélection. */
+  #onEscape(): void {
+    if (this.#tools !== null) {
+      this.#tools = null;
+      this.#render();
+      return;
+    }
+    if (this.#connect !== null) {
+      this.#connectCancel();
+      return;
+    }
+    this.#clearSelection();
+  }
+
+  /** Fin d'un tracé réussi : émet urban-class-connect (annulable)
+   * puis, par défaut, insère la relation du contrat — class :
+   * association `From --> To` ; er : la boîte de départ est le côté
+   * « plusieurs » (`FROM }o--|| TO`) — et la sélectionne. Un seul
+   * urban-class-change. */
+  #finishConnect(from: string, to: string): void {
+    const genre = this.#doc?.getModel().genre;
+    if (genre === undefined) {
+      return;
+    }
+    const apply = (relation?: {
+      type?: ClassRelationType;
+      label?: string;
+      cardinality?: { from?: string | null; to?: string | null };
+      identifying?: boolean;
+    }): string => {
+      const id = this.insertRelation({ from, to, ...relation });
+      this.#setSelection([ id ], { emit: false });
+      return id;
+    };
+    const accepted = this.dispatchEvent(new CustomEvent(CONNECT_EVENT, {
+      detail: { from, to, genre, apply },
+      cancelable: true,
+      bubbles: true,
+      composed: true
+    }));
+    if (!accepted) {
+      // preventDefault : l'hôte complète (ex. colonnes d'une relation
+      // Ossie) puis appelle apply, ou recharge le texte
+      return;
+    }
+    try {
+      apply(genre === 'er'
+        ? { cardinality: { from: 'zero-or-more', to: 'exactly-one' } }
+        : {});
+    } catch (error) {
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  /** La flèche provisoire à dessiner, en coordonnées écran. */
+  #connectView(): ConnectView | null {
+    const connect = this.#connect;
+    if (connect === null || !connect.moved) {
+      return null;
+    }
+    const zoom = this.#zoom;
+    return {
+      x1: connect.start.x * zoom,
+      y1: connect.start.y * zoom,
+      x2: connect.at.x * zoom,
+      y2: connect.at.y * zoom
+    };
+  }
+
+  // -------------------------------------------------------------------
+  // Outils d'objet (proprietes.itemTools)
+  // -------------------------------------------------------------------
+
+  /** Clic sur le chevron : déplie le panneau d'outils de la boîte,
+   * ou le replie s'il y est déjà. */
+  #toggleTools(id: string): void {
+    if (this.readonly || this.#itemTools.length === 0) {
+      return;
+    }
+    this.#tools = this.#tools?.id === id ? null : { id };
+    this.#render();
+  }
+
+  /** Clic sur un outil : referme le panneau puis émet
+   * urban-class-tool — l'action appartient à l'hôte, le composant ne
+   * fait rien d'autre. */
+  #runTool(name: string, id: string): void {
+    this.#tools = null;
+    this.#render();
+    this.dispatchEvent(new CustomEvent(TOOL_EVENT, {
+      detail: { tool: name, id },
+      bubbles: true,
+      composed: true
+    }));
+  }
+
+  /** Le panneau d'outils ouvert, aux coordonnées écran (zoom), à
+   * droite de la boîte ; null si fermé ou boîte disparue. */
+  #toolsView(layout: Layout | null): ToolsPanelView | null {
+    const open = this.#tools;
+    if (open === null || layout === null || this.readonly
+      || this.#itemTools.length === 0) {
+      return null;
+    }
+    const target = layout.boxes.get(open.id);
+    if (target === undefined) {
+      this.#tools = null;
+      return null;
+    }
+    const zoom = this.#zoom;
+    return {
+      id: open.id,
+      x: (target.rect.x + target.rect.width + 8) * zoom,
+      y: target.rect.y * zoom,
+      tools: this.#itemTools
+    };
   }
 
   // -------------------------------------------------------------------
@@ -674,6 +1577,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#snapshot = this.#doc.getSource();
     this.#emitChange();
     this.#render();
+    this.#syncReferences();
   }
 
   // -------------------------------------------------------------------
@@ -707,6 +1611,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#snapshot = this.#doc.getSource();
     this.#emitChange();
     this.#render();
+    this.#syncReferences();
   }
 
   #restore(state: ClassSource): void {
@@ -722,6 +1627,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#emitChange();
     this.#emitHistory();
     this.#render();
+    this.#syncReferences();
   }
 
   undo(): void {
@@ -823,6 +1729,7 @@ export class UrbanClassElement extends HTMLElement {
   /** Modifie un item : champs du modèle et/ou entrée d'annexe. */
   update(id: string, patch: Record<string, unknown>): void {
     this.#modify(() => {
+      this.#assertNotLocked(id);
       const doc = this.#doc!;
       const items = doc.getModelItems();
       const item = items.find((candidate) => candidate.id === id);
@@ -832,8 +1739,12 @@ export class UrbanClassElement extends HTMLElement {
       }
       const { label, text, extend, position, ...rest } = patch;
       void rest;
-      if (typeof label === 'string' && item.kind === 'relation') {
-        doc.setRelationLabel(id, label);
+      if (typeof label === 'string') {
+        if (item.kind === 'relation') {
+          doc.setRelationLabel(id, label);
+        } else if (item.kind === 'class' || item.kind === 'entity') {
+          doc.setBoxLabel(id, label);
+        }
       }
       if (typeof text === 'string' && item.kind === 'note') {
         doc.setNoteText(id, text);
@@ -920,20 +1831,179 @@ export class UrbanClassElement extends HTMLElement {
     });
   }
 
+  // -------------------------------------------------------------------
+  // Insertion et retrait (contrat, methodes)
+  // -------------------------------------------------------------------
+
+  /** Ajoute une boîte (classe ou entité), placée à `position` si
+   * donnée (aimantée sur grid), automatiquement sinon. Rend son id. */
+  insertBox(spec: {
+    id: string;
+    label?: string;
+    position?: { x: number; y: number };
+  }): string {
+    this.#modify(() => {
+      const doc = this.#doc!;
+      doc.insertBox(spec.id, spec.label ?? null);
+      if (spec.position !== undefined) {
+        doc.setPosition(spec.id, this.#snap(spec.position));
+      }
+    });
+    return spec.id;
+  }
+
+  /** Ajoute un membre (class) ou un attribut (er) à une boîte, au rang
+   * `index` (fin par défaut). Rend l'id du membre. */
+  insertMember(
+    boxId: string,
+    member: { name: string } & Record<string, unknown>,
+    index?: number
+  ): string {
+    let id = '';
+    this.#modify(() => {
+      if (this.#isReferenced(boxId)) {
+        throw new UrbanClassError('REFERENCE_LOCKED',
+          `le contenu de ${ boxId } appartient au schéma référencé`,
+          { id: boxId });
+      }
+      id = this.#doc!.insertMember(
+        boxId, member as Parameters<
+          UrbanClassDocument['insertMember']>[1], index);
+    });
+    return id;
+  }
+
+  /** Ajoute une relation entre deux boîtes existantes — nommées, ou
+   * désignées par `{ cle }` (reference.cle d'annexe, unique). Défauts
+   * du contrat : association (class), exactly-one → zero-or-more (er).
+   * Rend l'id de la relation. */
+  insertRelation(spec: {
+    from: string | { cle: string };
+    to: string | { cle: string };
+    type?: ClassRelationType;
+    label?: string;
+    cardinality?: { from?: string | null; to?: string | null };
+    identifying?: boolean;
+  }): string {
+    let id = '';
+    this.#modify(() => {
+      id = this.#doc!.insertRelation(spec);
+    });
+    return id;
+  }
+
+  /** Ajoute une note (genre class), libre ou rattachée à une boîte.
+   * Rend son id. */
+  insertNote(spec: {
+    for?: string;
+    text: string;
+    position?: { x: number; y: number };
+  }): string {
+    let id = '';
+    this.#modify(() => {
+      const doc = this.#doc!;
+      id = doc.insertNote({ for: spec.for, text: spec.text });
+      if (spec.position !== undefined) {
+        doc.setPosition(id, this.#snap(spec.position));
+      }
+    });
+    return id;
+  }
+
+  /** Retire des items — une boîte part avec ses relations et ses
+   * notes rattachées, et leurs entrées d'annexe. ATTENTION : sans
+   * argument, c'est le remove() du DOM (l'élément se détache de la
+   * page), car <urban-class> est un HTMLElement — même règle
+   * qu'urban-sequence. */
+  remove(ids?: string[]): void {
+    if (ids === undefined) {
+      super.remove();
+      return;
+    }
+    this.#modify(() => {
+      for (const id of ids) {
+        this.#assertNotLocked(id);
+      }
+      this.#doc!.remove(ids);
+    });
+    const kept = new Set(
+      (this.#doc?.getModelItems() ?? []).map((item) => item.id));
+    if (this.#selection.some((id) => !kept.has(id))) {
+      this.#selection = this.#selection.filter((id) => kept.has(id));
+      this.#render();
+    }
+  }
+
   select(ids: string[]): void {
-    const items = this.#doc?.getModelItems() ?? [];
-    const known = new Set(items.map((item) => item.id));
+    const known = new Set(this.#itemsNow().map((item) => item.id));
     for (const id of ids) {
       if (!known.has(id)) {
         throw new UrbanClassError(
           'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
       }
     }
+    // programmatique : surligne sans émettre urban-class-select
+    this.#setSelection(ids, { emit: false });
+  }
+
+  /** Clic dans le dessin : id de l'élément le plus proche, ou null
+   * dans le vide ; Ctrl/Cmd ajoute ou retire (contrat,
+   * comportements.repris_d_urban_sequence). */
+  #pick(id: string | null, additive: boolean): void {
+    if (this.#suppressClick) {
+      this.#suppressClick = false;
+      return;
+    }
+    if (this.#tools !== null) {
+      // un clic hors du panneau d'outils le referme
+      this.#tools = null;
+      this.#render();
+    }
+    if (id === null) {
+      this.#clearSelection();
+      return;
+    }
+    let next: string[];
+    if (additive) {
+      next = this.#selection.includes(id)
+        ? this.#selection.filter((other) => other !== id)
+        : [ ...this.#selection, id ];
+    } else {
+      next = [ id ];
+    }
+    this.#setSelection(next, { emit: true });
+  }
+
+  #clearSelection(): void {
+    if (this.#selection.length === 0) {
+      return;
+    }
+    this.#setSelection([], { emit: true });
+  }
+
+  #setSelection(ids: string[], options: { emit: boolean }): void {
     this.#selection = [ ...ids ];
+    if (options.emit) {
+      // annulable : preventDefault() signifie « pas de petite fenêtre
+      // intégrée, l'hôte affiche sa grille » — la fenêtre intégrée
+      // arrive avec la suite du ticket « Sélection, propriétés et
+      // références », l'événement et apply sont déjà du contrat
+      this.dispatchEvent(new CustomEvent(SELECT_EVENT, {
+        detail: {
+          items: this.getSelection(),
+          apply: (id: string, patch: Record<string, unknown>) =>
+            this.update(id, patch)
+        },
+        cancelable: true,
+        bubbles: true,
+        composed: true
+      }));
+    }
+    this.#render();
   }
 
   getSelection(): Item[] {
-    const items = this.#doc?.getModelItems() ?? [];
+    const items = this.#itemsNow();
     return this.#selection
       .map((id) => items.find((item) => item.id === id))
       .filter((item): item is Item => item !== undefined);

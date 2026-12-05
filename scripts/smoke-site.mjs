@@ -16,7 +16,8 @@ import { readFileSync } from 'node:fs';
 const ROOT = process.argv[2] ?? 'dist-site';
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.mmd': 'text/plain', '.yaml': 'text/yaml', '.map': 'application/json'
+  '.mmd': 'text/plain', '.yaml': 'text/yaml', '.map': 'application/json',
+  '.json': 'application/json'
 };
 
 const server = http.createServer((request, response) => {
@@ -83,6 +84,53 @@ server.listen(0, async () => {
       modele.includes('"genre": "class"')
       && modele.includes('"boxes"'));
 
+    // les onglets basculent bien l'affichage (un seul panneau visible)
+    const visiblePanels = () => page.evaluate(() =>
+      [ ...document.querySelectorAll('[data-panneau]') ]
+        .filter((panel) => panel.getBoundingClientRect().height > 0)
+        .map((panel) => panel.dataset.panneau));
+    check('au chargement, seul le panneau Propriétés est visible',
+      (await visiblePanels()).join(',') === 'proprietes');
+    check('rien n’est sélectionné : la grille montre le diagramme',
+      (await textOf('grille')).includes('Diagramme'));
+    await page.click('[data-onglet="annexe"]');
+    check('cliquer l’onglet Annexe affiche le panneau Annexe seul',
+      (await visiblePanels()).join(',') === 'annexe');
+    await page.click('[data-onglet="modele"]');
+    check('cliquer l’onglet Modèle affiche le panneau Modèle seul',
+      (await visiblePanels()).join(',') === 'modele');
+
+    // cliquer un élément du dessin remplit la grille de propriétés
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="Client"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    check('cliquer une boîte ouvre l’onglet Propriétés',
+      (await visiblePanels()).join(',') === 'proprietes');
+    const grille = await textOf('grille');
+    check('la grille montre l’élément cliqué (Classe, Client)',
+      grille.includes('Classe') && grille.includes('Client'));
+    const highlighted = await page.evaluate(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-selected]').length);
+    check('l’élément cliqué est surligné dans le dessin',
+      highlighted > 0);
+
+    // le libellé s'édite dans la grille (update(id, { label }))
+    await page.evaluate(() => {
+      const label = [ ...document.querySelectorAll('#grille label') ]
+        .find((candidate) => candidate.textContent === 'Libellé');
+      const input = document.getElementById(label.htmlFor);
+      input.value = 'Client fidèle';
+      input.dispatchEvent(new Event('change'));
+    });
+    check('le libellé s’édite dans la grille (update(id, { label }))',
+      (await textOf('source-mermaid'))
+        .includes('class Client["Client fidèle"]'));
+    await page.keyboard.press('Escape');
+    await page.click('[data-onglet="mermaid"]');
+
     // exemple entité-relation
     await page.click('[data-exemple="datasets"]');
     await page.waitForFunction(() =>
@@ -94,6 +142,204 @@ server.listen(0, async () => {
       await textOf('source-mermaid') === expectedEr);
     check('le modèle passe au genre er',
       (await textOf('modele')).includes('"genre": "er"'));
+
+    // boîte à outils (démo) : objets JSON Schema, filtre, dépôt
+    await page.waitForFunction(() =>
+      document.querySelectorAll('#outils-liste .outil').length > 0);
+    const outils = await page.evaluate(() =>
+      document.querySelectorAll('#outils-liste .outil').length);
+    check('la boîte à outils liste les objets JSON Schema', outils === 6);
+    await page.fill('#outils-filtre', 'facture');
+    const filtres = await page.evaluate(() =>
+      document.querySelectorAll('#outils-liste .outil').length);
+    check('le filtre de la boîte à outils réduit la liste',
+      filtres === 1);
+    await page.fill('#outils-filtre', '');
+
+    // dépôt en mode « référence » (défaut) : la boîte pointe le
+    // schéma, le contenu se résout au chargement (schemaResolver)
+    const drop = (name) => page.evaluate((outil) => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', outil);
+      document.getElementById('editeur').dispatchEvent(new DragEvent(
+        'drop', { bubbles: true, dataTransfer: transfer }));
+    }, name);
+    await drop('adresse');
+    const apresDepot = await textOf('source-mermaid');
+    check('déposer « Adresse » (mode référence) insère la boîte SANS'
+      + ' attributs dans le Mermaid',
+      apresDepot.includes('ADRESSE["Adresse"]')
+      && !apresDepot.includes('string pays'));
+    check('l’annexe marque le contenu en référence',
+      (await textOf('source-annexe')).includes('contenu: reference'));
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]').length > 0);
+    check('le dessin montre le contenu résolu par schemaResolver',
+      true);
+    check('l’objet déposé est sélectionné, la grille le montre',
+      (await visiblePanels()).join(',') === 'proprietes'
+      && (await textOf('grille')).includes('Entité'));
+
+    // objet référencé : décocher une propriété l'exclut du dessin
+    const adresseRows = () => page.evaluate(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]').length);
+    const avantExclusion = await adresseRows();
+    await page.waitForFunction(() => document.getElementById('grille')
+      .textContent.includes('Propriétés affichées'));
+    check('la grille d’un objet référencé liste ses propriétés'
+      + ' affichées (résolues)', avantExclusion > 0);
+    await page.evaluate(() => {
+      document.querySelector('#grille input[data-nom="pays"]').click();
+    });
+    await page.waitForFunction((expected) =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]')
+        .length === expected, avantExclusion - 1);
+    check('décocher une propriété l’exclut du dessin'
+      + ' (annexe proprietes_exclues)',
+      (await textOf('source-annexe')).includes('proprietes_exclues'));
+    check('le Mermaid ne porte toujours aucun attribut résolu',
+      !(await textOf('source-mermaid')).includes('pays'));
+
+    // bouton « Recharger » : re-setSource, le contenu se re-résout,
+    // exclusions et positions conservées
+    await page.click('#recharger');
+    await page.waitForFunction((expected) =>
+      document.getElementById('editeur').shadowRoot
+        .querySelectorAll('[data-item-id^="ADRESSE#"]')
+        .length === expected, avantExclusion - 1);
+    check('« Recharger » re-résout le contenu référencé', true);
+
+    // mode « photo » : les champs sont copiés dans le document
+    await page.click('#mode-photo');
+    await drop('facture');
+    const apresPhoto = await textOf('source-mermaid');
+    check('mode photo : les champs du schéma deviennent des attributs'
+      + ' (insertMember)',
+      apresPhoto.includes('FACTURE["Facture"]')
+      && apresPhoto.includes('string numero PK')
+      && apresPhoto.includes('string commande_numero FK'));
+
+    // relation par clefs d'objet : clef de la photo ($id) vers la
+    // clef de la référence (nom de fichier)
+    await page.evaluate(() => {
+      document.getElementById('editeur').insertRelation({
+        from: { cle: 'https://exemple.ossie/schemas/facture.json' },
+        to: { cle: 'adresse' },
+        label: 'adressée à'
+      });
+    });
+    check('insertRelation accepte des clefs d’objet ({ cle })',
+      (await textOf('source-mermaid'))
+        .includes('FACTURE ||--o{ ADRESSE : "adressée à"'));
+
+    // tracé d'un lien : poignée → urban-class-connect → popup démo
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.uc-handle[data-connect-from="PRODUIT"]') !== null);
+    await page.evaluate(() => {
+      const root = document.getElementById('editeur').shadowRoot;
+      const send = (type, target, init = {}) => target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerId: 3, ...init }));
+      send('pointerdown',
+        root.querySelector('.uc-handle[data-connect-from="PRODUIT"]'));
+      send('pointermove', root.querySelector('.urban-class-scroll'),
+        { clientX: 40, clientY: 40 });
+      send('pointerup', root.querySelector('[data-item-id="CLIENT"]'));
+    });
+    await page.waitForSelector('#relation-dialogue[open]');
+    await page.fill('#relation-libelle', 'vendu à');
+    await page.click('#relation-ok');
+    // l'événement close d'un <dialog> est asynchrone : attendre
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('PRODUIT }o--|| CLIENT : "vendu à"'));
+    check('tirer un lien ouvre la popup démo ; apply insère'
+      + ' PRODUIT }o--|| CLIENT (départ = côté « plusieurs »)', true);
+
+    // déposer un objet déjà présent : signalé, rien d'inséré
+    await drop('produit');
+    check('déposer un objet déjà présent le signale (DUPLICATE_ID)',
+      (await textOf('messages')).includes('déjà dans le diagramme')
+      && !(await textOf('source-mermaid')).includes('PRODUIT["Produit"]'));
+
+    // double-clic sur une boîte : l'éditeur sur place s'ouvre
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-item-id="CLIENT"]')
+        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-inline') !== null);
+    check('double-clic sur une boîte : le libellé s’édite sur place',
+      true);
+    await page.keyboard.press('Escape');
+
+    // outils d'objet : le chevron de FACTURE déplie le panneau, son
+    // outil Supprimer (démo) retire la boîte et ses relations
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-tools-for="FACTURE"]') !== null);
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('[data-tools-for="FACTURE"]')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await page.waitForFunction(() =>
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-tools'
+          + ' button[title="Supprimer du diagramme"]') !== null);
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-tools'
+          + ' button[title="Supprimer du diagramme"]').click();
+    });
+    await page.waitForFunction(() =>
+      !(document.getElementById('source-mermaid')?.textContent ?? 'x')
+        .includes('FACTURE'));
+    check('le chevron d’outils supprime FACTURE (urban-class-tool →'
+      + ' remove), relations comprises',
+      (await textOf('messages')).includes('supprimé du diagramme'));
+
+    // le bouton Annuler de la barre restaure la boîte supprimée
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('button[title^="Annuler"]').click();
+    });
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('FACTURE ||--o{ ADRESSE'));
+    check('le bouton Annuler de la barre restaure FACTURE et sa'
+      + ' relation', true);
+
+    // références du diagramme : la grille « Diagramme » rattache une
+    // liste d'objets de l'hôte (annexe diagram.references)
+    await page.evaluate(() => {
+      document.getElementById('editeur').shadowRoot
+        .querySelector('.urban-class-scroll')
+        .dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape', bubbles: true
+        }));
+    });
+    await page.waitForSelector('.grille-ajouter');
+    await page.click('.grille-ajouter');
+    await page.fill('.grille-reference input[aria-label="Clé de l’objet"]',
+      'DOM-COMMANDE');
+    await page.fill('.grille-reference input[aria-label="Type de l’objet"]',
+      'domaine');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() =>
+      (document.getElementById('source-annexe')?.textContent ?? '')
+        .includes('DOM-COMMANDE'));
+    const annexeRefs = await textOf('source-annexe');
+    check('« + Rattacher un objet » écrit diagram.references dans'
+      + ' l’annexe (updateDiagram)',
+      annexeRefs.includes('references')
+      && annexeRefs.includes('DOM-COMMANDE')
+      && annexeRefs.includes('domaine'));
 
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {

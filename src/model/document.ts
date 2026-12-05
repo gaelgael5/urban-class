@@ -12,9 +12,11 @@ import type {
   ClassBox,
   ClassExtend,
   ClassModel,
+  ClassRelationType,
   DiagramExtend,
   Entity,
   EntityAttribute,
+  ErCardinality,
   ExtendEntry,
   Item,
   Member,
@@ -24,6 +26,7 @@ import type {
 } from '../contract/types.ts';
 import { UrbanClassError } from '../errors.ts';
 import { cloneExtend, emptyExtend, mergeEntry } from './extend.ts';
+import { generateId } from './ids.ts';
 import type {
   AttributeNode,
   ClassCstNode,
@@ -38,7 +41,7 @@ import type {
   NoteNode,
   ParseSuccess
 } from './parse.ts';
-import { decodeEntities, encodeText } from './text.ts';
+import { decodeEntities, encodeQuoted, encodeText } from './text.ts';
 
 /** Un membre analysé depuis son texte Mermaid. */
 interface ParsedMember {
@@ -583,7 +586,7 @@ export class UrbanClassDocument {
   #classHeader(node: ClassDeclNode): string {
     const generic = node.generic !== null ? `~${ node.generic }~` : '';
     const label = node.label !== null
-      ? `["${ encodeText(node.label) }"]`
+      ? `["${ encodeQuoted(node.label) }"]`
       : '';
     const open = node.hasBlock ? ' {' : '';
     return `${ node.indent }class ${ node.name }${ generic }${ label }${
@@ -603,7 +606,7 @@ export class UrbanClassDocument {
   }
 
   #noteLine(node: NoteNode): string {
-    const text = encodeText(node.text);
+    const text = encodeQuoted(node.text);
     return node.for !== null
       ? `${ node.indent }note for ${ node.for } "${ text }"`
       : `${ node.indent }note "${ text }"`;
@@ -614,7 +617,7 @@ export class UrbanClassDocument {
       ? ''
       : node.labelBare
         ? `[${ node.label }]`
-        : `["${ encodeText(node.label) }"]`;
+        : `["${ encodeQuoted(node.label) }"]`;
     const open = node.hasBlock ? ' {' : '';
     return `${ node.indent }${ node.name }${ label }${ open }`;
   }
@@ -622,7 +625,7 @@ export class UrbanClassDocument {
   #attributeLine(node: AttributeNode): string {
     const keys = node.keys.length > 0 ? ` ${ node.keys.join(', ') }` : '';
     const comment = node.comment !== null
-      ? ` "${ encodeText(node.comment) }"`
+      ? ` "${ encodeQuoted(node.comment) }"`
       : '';
     return `${ node.indent }${ node.type } ${ node.name }${ keys }${
       comment }`;
@@ -631,7 +634,7 @@ export class UrbanClassDocument {
   #erRelationLine(node: ErRelationNode): string {
     const label = node.labelQuoted || /\s/.test(node.label)
       || node.label === ''
-      ? `"${ encodeText(node.label) }"`
+      ? `"${ encodeQuoted(node.label) }"`
       : encodeText(node.label);
     if (node.notation === 'text') {
       const CARD_TEXT: Record<string, string> = {
@@ -733,6 +736,72 @@ export class UrbanClassDocument {
     node.dirty = true;
   }
 
+  /** Modifie le libellé d'une boîte (update(id, { label })) ; vide :
+   * le libellé disparaît et la boîte affiche son nom. */
+  setBoxLabel(id: string, label: string): void {
+    if (!this.#boxIds().has(id)) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `boîte inconnue : ${ id }`, { id });
+    }
+    const value = label === '' || label === id ? null : label;
+    const decls: Array<ClassDeclNode | EntityNode> = [];
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        if ((node.kind === 'class' || node.kind === 'entity')
+          && node.name === id) {
+          decls.push(node);
+        } else if (node.kind === 'namespace') {
+          walk(node.children);
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+
+    if (decls.length === 0) {
+      // boîte implicite (extrémité de relation) : le libellé demande
+      // une déclaration
+      if (value === null) {
+        return;
+      }
+      this.touch();
+      if (this.#parsed.genre === 'class') {
+        this.#parsed.nodes.push({
+          kind: 'class', raw: '', indent: '  ', name: id, label: value,
+          generic: null, hasBlock: false, children: [], closeRaw: null,
+          dirty: true
+        } satisfies ClassDeclNode);
+      } else {
+        (this.#parsed.nodes as ErCstNode[]).push({
+          kind: 'entity', raw: '', indent: '  ', name: id, label: value,
+          labelBare: false, hasBlock: false, children: [],
+          closeRaw: null, dirty: true
+        } satisfies EntityNode);
+      }
+      return;
+    }
+
+    this.touch();
+    const labeled = decls.filter((decl) => decl.label !== null);
+    if (value === null) {
+      // retirer : partout où il est écrit
+      for (const decl of labeled) {
+        decl.label = null;
+        decl.dirty = true;
+      }
+      return;
+    }
+    // le modèle retient le dernier libellé rencontré : écrire sur la
+    // dernière déclaration qui en porte un, sinon sur la première
+    const target = labeled.length > 0
+      ? labeled[labeled.length - 1]
+      : decls[0];
+    target.label = value;
+    if (target.kind === 'entity') {
+      target.labelBare = false;
+    }
+    target.dirty = true;
+  }
+
   /** Modifie le texte d'une note (update(id, { text })). */
   setNoteText(id: string, text: string): void {
     let found: NoteNode | null = null;
@@ -753,5 +822,446 @@ export class UrbanClassDocument {
     this.touch();
     (found as NoteNode).text = text;
     (found as NoteNode).dirty = true;
+  }
+
+  // -------------------------------------------------------------------
+  // Insertion et retrait (contrat, methodes insertBox / insertMember /
+  // insertRelation / insertNote / remove)
+  // -------------------------------------------------------------------
+
+  /** Les ids des boîtes du modèle (déclarées ou implicites). */
+  #boxIds(): Set<string> {
+    return new Set(this.getModel().boxes.map((box) => box.id));
+  }
+
+  /** Première déclaration de la boîte `name` (class : namespaces
+   * compris), ou null si la boîte n'existe qu'implicitement. */
+  #findBoxDecl(name: string): ClassDeclNode | EntityNode | null {
+    let found: ClassDeclNode | EntityNode | null = null;
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        if (found !== null) {
+          return;
+        }
+        if ((node.kind === 'class' || node.kind === 'entity')
+          && node.name === name) {
+          found = node;
+        } else if (node.kind === 'namespace') {
+          walk(node.children);
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+    return found;
+  }
+
+  /** Ajoute une boîte (classe ou entité) à la fin du texte. */
+  insertBox(id: string, label: string | null): void {
+    const nameRe = this.#parsed.genre === 'class'
+      ? /^[A-Za-z0-9_.]+$/
+      : /^[A-Za-z0-9_-]+$/;
+    if (!nameRe.test(id)) {
+      throw new UrbanClassError(
+        'PARSE_ERROR', `nom de boîte invalide en Mermaid : ${ id }`,
+        { id });
+    }
+    if (this.#boxIds().has(id)) {
+      throw new UrbanClassError(
+        'DUPLICATE_ID', `la boîte existe déjà : ${ id }`, { id });
+    }
+    this.touch();
+    if (this.#parsed.genre === 'class') {
+      const node: ClassDeclNode = {
+        kind: 'class',
+        raw: '',
+        indent: '  ',
+        name: id,
+        label: label === id ? null : label,
+        generic: null,
+        hasBlock: false,
+        children: [],
+        closeRaw: null,
+        dirty: true
+      };
+      this.#parsed.nodes.push(node);
+    } else {
+      const node: EntityNode = {
+        kind: 'entity',
+        raw: '',
+        indent: '  ',
+        name: id,
+        label: label === id ? null : label,
+        labelBare: false,
+        hasBlock: false,
+        children: [],
+        closeRaw: null,
+        dirty: true
+      };
+      (this.#parsed.nodes as ErCstNode[]).push(node);
+    }
+  }
+
+  /** Rang (modèle) du membre porté par `node` dans la boîte `boxId` :
+   * même ordre de parcours que la construction du modèle. */
+  #memberRank(boxId: string, target: object): number {
+    let rank = -1;
+    let count = 0;
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        if (node.kind === 'namespace') {
+          walk(node.children);
+        } else if ((node.kind === 'class' || node.kind === 'entity')
+          && node.name === boxId) {
+          for (const child of node.children) {
+            if (child.kind === 'member' || child.kind === 'attribute') {
+              if (child === target) {
+                rank = count;
+              }
+              count++;
+            }
+          }
+        } else if (node.kind === 'memberline' && node.target === boxId) {
+          if (node === target) {
+            rank = count;
+          }
+          count++;
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+    return rank;
+  }
+
+  /** Ajoute un membre (class) ou un attribut (er) à une boîte, au rang
+   * `index` de sa première déclaration (fin par défaut). Rend l'id du
+   * membre (`<boîte>#<rang>`). */
+  insertMember(
+    boxId: string,
+    member: Partial<Member> & { name: string },
+    index?: number
+  ): string {
+    if (!this.#boxIds().has(boxId)) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `boîte inconnue : ${ boxId }`, { id: boxId });
+    }
+    if (typeof member.name !== 'string' || member.name.trim() === '') {
+      throw new UrbanClassError(
+        'PARSE_ERROR', 'membre sans nom', { id: boxId });
+    }
+    this.touch();
+    let decl = this.#findBoxDecl(boxId);
+    if (decl === null) {
+      // boîte implicite (extrémité de relation) : on la déclare
+      this.insertBox(boxId, null);
+      decl = this.#findBoxDecl(boxId)!;
+    }
+    if (!decl.hasBlock) {
+      decl.hasBlock = true;
+      decl.dirty = true;
+      if (decl.closeRaw === null) {
+        decl.closeRaw = `${ decl.indent }}`;
+      }
+    }
+    const childIndent = `${ decl.indent }  `;
+    let child: MemberNode | AttributeNode;
+    if (this.#parsed.genre === 'class') {
+      child = {
+        kind: 'member',
+        raw: '',
+        indent: childIndent,
+        text: memberTextOf({
+          kind: member.kind === 'method' ? 'method' : 'attribute',
+          visibility: member.visibility ?? null,
+          name: member.name,
+          type: member.type ?? null,
+          parameters: member.parameters ?? null,
+          classifier: member.classifier ?? null
+        }),
+        dirty: true
+      };
+    } else {
+      const keys = (member as { keys?: string[] }).keys ?? [];
+      child = {
+        kind: 'attribute',
+        raw: '',
+        indent: childIndent,
+        type: member.type ?? 'string',
+        name: member.name,
+        keys: keys.filter((key) => [ 'PK', 'FK', 'UK' ].includes(key)),
+        comment: (member as { comment?: string | null }).comment ?? null,
+        dirty: true
+      };
+    }
+    // position d'insertion : au rang `index` parmi les membres de
+    // cette déclaration, à la fin sinon
+    const memberAt: number[] = [];
+    decl.children.forEach((existing, at) => {
+      if (existing.kind === 'member' || existing.kind === 'attribute') {
+        memberAt.push(at);
+      }
+    });
+    if (index === undefined || index >= memberAt.length) {
+      const last = memberAt[memberAt.length - 1];
+      decl.children.splice(
+        last === undefined ? decl.children.length : last + 1, 0,
+        child as MemberNode & AttributeNode);
+    } else {
+      decl.children.splice(
+        memberAt[Math.max(0, index)], 0,
+        child as MemberNode & AttributeNode);
+    }
+    return `${ boxId }#${ this.#memberRank(boxId, child) }`;
+  }
+
+  /** Résout une extrémité de relation : nom de boîte, ou `{ cle }`
+   * vers la boîte dont l'annexe porte `reference.cle` (unique). */
+  #resolveEnd(end: string | { cle: string }, boxes: Set<string>): string {
+    if (typeof end === 'string') {
+      if (!boxes.has(end)) {
+        throw new UrbanClassError(
+          'UNKNOWN_ID', `boîte inconnue : ${ end }`, { id: end });
+      }
+      return end;
+    }
+    const cle = end.cle;
+    const found = [ ...boxes ].filter((id) =>
+      this.#extend.items[id]?.reference?.cle === cle);
+    if (found.length === 0) {
+      throw new UrbanClassError('UNKNOWN_ID',
+        `aucune boîte ne porte la clef : ${ cle }`, { id: cle });
+    }
+    if (found.length > 1) {
+      throw new UrbanClassError('DUPLICATE_ID',
+        `plusieurs boîtes portent la clef : ${ cle }`, { id: cle });
+    }
+    return found[0];
+  }
+
+  /** Ajoute une relation entre deux boîtes existantes — nommées, ou
+   * désignées par `{ cle }` (reference.cle d'annexe). Rend son id. */
+  insertRelation(spec: {
+    from: string | { cle: string };
+    to: string | { cle: string };
+    type?: ClassRelationType;
+    label?: string;
+    cardinality?: { from?: string | null; to?: string | null };
+    identifying?: boolean;
+  }): string {
+    const boxes = this.#boxIds();
+    const from = this.#resolveEnd(spec.from, boxes);
+    const to = this.#resolveEnd(spec.to, boxes);
+    if (this.#parsed.genre === 'class') {
+      /** Jeton canonique de chaque type, `from` à gauche. */
+      const TOKENS: Record<ClassRelationType, string> = {
+        inheritance: '--|>',
+        realization: '..|>',
+        composition: '*--',
+        aggregation: 'o--',
+        association: '-->',
+        dependency: '..>',
+        link: '--',
+        'link-dashed': '..'
+      };
+      const type = spec.type ?? 'association';
+      const arrow = TOKENS[type];
+      if (arrow === undefined) {
+        throw new UrbanClassError(
+          'PARSE_ERROR', `type de relation inconnu : ${ spec.type }`);
+      }
+      this.touch();
+      const id = generateId('relation', this.#parsed.seenIds,
+        `insert:${ from } ${ arrow } ${ to }`);
+      const node: ClassRelationNode = {
+        kind: 'relation',
+        raw: '',
+        indent: '  ',
+        idTag: { raw: null, id, regenerated: false },
+        left: from,
+        right: to,
+        arrow,
+        type,
+        from,
+        to,
+        leftCard: spec.cardinality?.from ?? null,
+        rightCard: spec.cardinality?.to ?? null,
+        label: spec.label ?? '',
+        dirty: true
+      };
+      this.#parsed.nodes.push(node);
+      return id;
+    }
+    const CARDS: ErCardinality[] = [
+      'zero-or-one', 'exactly-one', 'zero-or-more', 'one-or-more'
+    ];
+    // défauts du contrat : exactly-one → zero-or-more
+    const fromCard = (spec.cardinality?.from ?? 'exactly-one'
+    ) as ErCardinality;
+    const toCard = (spec.cardinality?.to ?? 'zero-or-more'
+    ) as ErCardinality;
+    if (!CARDS.includes(fromCard) || !CARDS.includes(toCard)) {
+      throw new UrbanClassError(
+        'PARSE_ERROR', 'cardinalité er inconnue (zero-or-one,'
+        + ' exactly-one, zero-or-more, one-or-more)');
+    }
+    this.touch();
+    const id = generateId('relation', this.#parsed.seenIds,
+      `insert:${ from } -- ${ to }`);
+    const node: ErRelationNode = {
+      kind: 'errelation',
+      raw: '',
+      indent: '  ',
+      idTag: { raw: null, id, regenerated: false },
+      from,
+      to,
+      fromCard,
+      toCard,
+      identifying: spec.identifying ?? true,
+      notation: 'symbolic',
+      label: spec.label ?? '',
+      labelQuoted: true,
+      dirty: true
+    };
+    (this.#parsed.nodes as ErCstNode[]).push(node);
+    return id;
+  }
+
+  /** Ajoute une note (genre class seulement). Rend son id. */
+  insertNote(spec: { for?: string; text: string }): string {
+    if (this.#parsed.genre !== 'class') {
+      throw new UrbanClassError(
+        'GENRE_MISMATCH', 'les notes sont propres au genre class');
+    }
+    if (spec.for !== undefined && !this.#boxIds().has(spec.for)) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `boîte inconnue : ${ spec.for }`, { id: spec.for });
+    }
+    this.touch();
+    const id = generateId('note', this.#parsed.seenIds,
+      `insert:note:${ spec.for ?? '' }:${ spec.text }`);
+    const node: NoteNode = {
+      kind: 'note',
+      raw: '',
+      indent: '  ',
+      idTag: { raw: null, id, regenerated: false },
+      for: spec.for ?? null,
+      text: spec.text,
+      dirty: true
+    };
+    this.#parsed.nodes.push(node);
+    return id;
+  }
+
+  /** Retire des items : boîtes (avec leurs relations et notes
+   * rattachées), membres, relations, notes. Les entrées d'annexe des
+   * ids retirés sont retirées aussi. */
+  remove(ids: string[]): void {
+    const known = new Set(this.getModelItems().map((item) => item.id));
+    for (const id of ids) {
+      if (!known.has(id)) {
+        throw new UrbanClassError(
+          'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
+      }
+    }
+    this.touch();
+    const removed = new Set(ids);
+    const boxIds = new Set(
+      this.getModel().boxes.map((box) => box.id)
+        .filter((id) => removed.has(id)));
+
+    // membres à retirer : leur nœud, repéré par le rang du modèle
+    const memberNodes = new Set<object>();
+    const walkMembers = (nodes: CstNode[]): void => {
+      const counts = new Map<string, number>();
+      const next = (box: string): number => {
+        const rank = counts.get(box) ?? 0;
+        counts.set(box, rank + 1);
+        return rank;
+      };
+      const visit = (list: CstNode[]): void => {
+        for (const node of list) {
+          if (node.kind === 'namespace') {
+            visit(node.children);
+          } else if (node.kind === 'class' || node.kind === 'entity') {
+            for (const child of node.children) {
+              if (child.kind === 'member' || child.kind === 'attribute') {
+                if (removed.has(`${ node.name }#${ next(node.name) }`)) {
+                  memberNodes.add(child);
+                }
+              }
+            }
+          } else if (node.kind === 'memberline') {
+            if (removed.has(`${ node.target }#${ next(node.target) }`)) {
+              memberNodes.add(node);
+            }
+          }
+        }
+      };
+      visit(nodes);
+    };
+    walkMembers(this.#parsed.nodes);
+
+    const keep = (node: CstNode): boolean => {
+      switch (node.kind) {
+        case 'class':
+        case 'entity':
+          return !boxIds.has(node.name);
+        case 'memberline':
+          return !boxIds.has(node.target) && !memberNodes.has(node);
+        case 'annotationline':
+          return !boxIds.has(node.target);
+        case 'relation': {
+          const kept = !removed.has(node.idTag.id)
+            && !boxIds.has(node.left) && !boxIds.has(node.right);
+          if (!kept) {
+            removed.add(node.idTag.id);
+          }
+          return kept;
+        }
+        case 'errelation': {
+          const kept = !removed.has(node.idTag.id)
+            && !boxIds.has(node.from) && !boxIds.has(node.to);
+          if (!kept) {
+            removed.add(node.idTag.id);
+          }
+          return kept;
+        }
+        case 'note': {
+          const kept = !removed.has(node.idTag.id)
+            && (node.for === null || !boxIds.has(node.for));
+          if (!kept) {
+            removed.add(node.idTag.id);
+          }
+          return kept;
+        }
+        default:
+          return true;
+      }
+    };
+    const filter = (nodes: CstNode[]): void => {
+      for (let at = nodes.length - 1; at >= 0; at--) {
+        const node = nodes[at];
+        if (!keep(node)) {
+          nodes.splice(at, 1);
+          continue;
+        }
+        if (node.kind === 'namespace') {
+          filter(node.children);
+        } else if (node.kind === 'class' || node.kind === 'entity') {
+          for (let child = node.children.length - 1; child >= 0;
+            child--) {
+            if (memberNodes.has(node.children[child])) {
+              node.children.splice(child, 1);
+            }
+          }
+        }
+      }
+    };
+    filter(this.#parsed.nodes);
+
+    // l'annexe des ids retirés part avec eux (pas d'orphelins créés)
+    for (const id of removed) {
+      delete this.#extend.items[id];
+      this.#memoryPositions.delete(id);
+    }
   }
 }

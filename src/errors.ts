@@ -27,7 +27,13 @@ export type UrbanClassErrorCode =
   /** PlantUML illisible (line renseignée). */
   | 'PLANTUML_PARSE_ERROR'
   /** Avertissement — construction PlantUML ignorée lors d'un import. */
-  | 'PLANTUML_UNSUPPORTED';
+  | 'PLANTUML_UNSUPPORTED'
+  /** Avertissement — contenu référencé non résolu (résolveur absent,
+   * rejet, schéma illisible) ; la boîte reste en en-tête seul. */
+  | 'REFERENCE_UNRESOLVED'
+  /** Le contenu d'une boîte `contenu: reference` appartient au schéma
+   * référencé : insertMember / retrait / modification refusés. */
+  | 'REFERENCE_LOCKED';
 
 /** detail de l'événement `urban-class-error`. */
 export interface ErrorDetail {

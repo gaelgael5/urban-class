@@ -1,0 +1,16 @@
+{
+  "$id": "https://exemple.ossie/schemas/client.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Client",
+  "description": "Un client du domaine commande.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "format": "uuid",
+      "description": "identifiant du client", "x-keys": [ "PK" ] },
+    "nom": { "type": "string" },
+    "email": { "type": "string", "format": "email" },
+    "inscrit_le": { "type": "string", "format": "date" },
+    "actif": { "type": "boolean" }
+  },
+  "required": [ "id", "nom" ]
+}

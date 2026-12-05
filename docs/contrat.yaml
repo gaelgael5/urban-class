@@ -96,6 +96,8 @@ formats:
             cle: <clé>
             type: <type>
             nom: <nom lisible>        # facultatif
+          proprietes_exclues: [<nom>, …]   # boîte : membres ou attributs masqués au dessin (le document les garde ; vide ou absent = tout montrer)
+          contenu: reference          # boîte : les membres (class) ou attributs (er) vivent dans l'objet pointé par reference — résolus au chargement par le délégué schemaResolver, jamais écrits dans le Mermaid
     positions:
       ecriture: une position est écrite quand l'utilisateur déplace une boîte, ou par autoLayout ; une boîte sans position est placée automatiquement à l'affichage, en mémoire, et sa position est écrite à la prochaine modification (même principe que les identifiants)
       stabilite: ajouter, retirer ou renommer une boîte ne déplace jamais une boîte qui a déjà une position
@@ -161,6 +163,7 @@ proprietes:
   structure: { type: "component|host", defaut: component, attribut: structure, role: "host : le composant ne modifie lui-même que les positions, la sélection et l'affichage ; toute modification de structure (ajout, retrait, renommage, membres, relations) devient une demande annulable urban-class-request que l'hôte exécute en rechargeant le texte (setSource ou apply)" }
   grid: { type: number, defaut: 8, attribut: grid, role: "pas d'aimantation des positions en px (0 = pas d'aimantation)" }
   icons: { type: "object { nom: svg }", defaut: "{}", role: "comme urban-sequence ; une boîte les reçoit par l'annexe (items.<id>.icon)" }
+  itemTools: { type: "[{ name, label, svg }]", defaut: "[]", role: "outils d'objet injectés par l'hôte : un chevron au coin haut-droit d'une boîte survolée ou sélectionnée déplie ces icônes SVG vers le bas, à droite de l'objet (libellé au survol) ; un clic émet urban-class-tool et referme ; liste vide ou readonly = pas de chevron ; jamais dans l'export" }
   zoom: { type: "number | fit-width | fit-all", defaut: fit-all }
   undoDepth: { type: int, defaut: 100, attribut: undo-depth }
   canUndo: { type: boolean, lecture_seule: true }
@@ -178,7 +181,7 @@ methodes:
   "updateDiagram({ extend })": "comme urban-sequence"
   "insertBox({ id, label?, position? })": "classe (genre class) ou entité (genre er)"
   "insertMember(boxId, member, index?)": ""
-  "insertRelation({ from, to, type?, label?, cardinality? })": "type par défaut : association (class) ; exactly-one / zero-or-more (er)"
+  "insertRelation({ from, to, type?, label?, cardinality? })": "from/to : nom de boîte, ou { cle } résolu par reference.cle de l'annexe (introuvable → UNKNOWN_ID, portée par plusieurs boîtes → DUPLICATE_ID) ; type par défaut : association (class) ; exactly-one / zero-or-more (er)"
   "insertNote({ for?, text, position? })": "genre class"
   "remove(ids)": "retirer une boîte retire ses relations"
   "moveTo(id, { x, y })": "position d'une boîte ou d'une note, aimantée sur grid"
@@ -203,12 +206,15 @@ evenements:
   urban-class-request:
     detail: { action: "insertBox|insertMember|insertRelation|insertNote|update|remove", args: object }
     moment: en structure=host, à la place de la modification de structure
+  urban-class-tool: { detail: { tool: string, id: string }, moment: "l'utilisateur a cliqué un outil d'objet (itemTools) sur la boîte id — l'action appartient à l'hôte, le composant ne fait rien d'autre" }
+  urban-class-resolved: { detail: { failed: "[id]" }, moment: "toutes les boîtes marquées contenu: reference d'un chargement sont réglées (résolues ou en échec) ; failed liste celles en échec" }
   urban-class-error:   { detail: { code: string, message: string, line: "int, facultatif", id: "string, facultatif" } }
   urban-class-zoom:    { detail: { zoom: number, mode: "fixed | fit-width | fit-all" } }
   urban-class-history: { detail: { canUndo: boolean, canRedo: boolean } }
 
 delegues:
   textEditor: { facultatif: true, signature: "(container, { value, onChange, item }) => dispose", role: "comme urban-sequence" }
+  schemaResolver: { facultatif: true, signature: "(reference) => Promise<objet JSON Schema>", role: "posé une fois par l'hôte (propriété de l'élément) ; résout la reference d'annexe d'une boîte marquée contenu: reference ; absent, rejeté ou schéma illisible → la boîte reste en en-tête seul et REFERENCE_UNRESOLVED est émis (avertissement)" }
 
 codes_erreur:
   PARSE_ERROR: Mermaid invalide (line renseignée) — le texte est conservé, le dessin affiche l'erreur
@@ -220,12 +226,21 @@ codes_erreur:
   GENRE_MISMATCH: méthode ou champ propre à l'autre genre (ex. insertNote sur un erDiagram)
   PLANTUML_PARSE_ERROR: PlantUML illisible (line renseignée)
   PLANTUML_UNSUPPORTED: avertissement — construction PlantUML ignorée lors d'un import
+  REFERENCE_UNRESOLVED: avertissement — le contenu référencé d'une boîte n'a pas pu être résolu (résolveur absent, rejet, schéma illisible) ; la boîte reste en en-tête seul, le chargement n'échoue jamais pour ça
+  REFERENCE_LOCKED: le contenu d'une boîte marquée contenu reference appartient au schéma référencé — insertMember sur la boîte, retrait ou modification d'un membre résolu refusés (libellé, position, description, proprietes_exclues et sélection restent libres)
 
 # ---------------------------------------------------------------------------
 # Comportements
 # ---------------------------------------------------------------------------
 comportements:
   repris_d_urban_sequence: sélection (clic au plus près, curseur main, Ctrl/Maj, lasso, Échap), fenêtre de propriétés et délégué textEditor, double-clic d'édition sur place, zoom, annulation, lecture seule, références et marqueur de lien
+  annulation: "undo()/redo() ; sur le dessin : Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit, et la barre porte les boutons annuler/rétablir (inactifs en readonly)"
+  contenu_reference:
+    marquage: "items.<id>.contenu: reference dans l'annexe — la boîte tire ses membres (class) ou attributs (er) de l'objet pointé par items.<id>.reference, au lieu du Mermaid"
+    resolution: au chargement et à chaque changement du marquage, sans bloquer — le dessin s'affiche tout de suite (boîtes marquées en en-tête seul) et se complète à l'arrivée des réponses ; les réponses d'un chargement périmé sont ignorées
+    conversion: "JSON Schema → contenu : title → libellé affiché ; properties dans l'ordre → attributs ; type/format → type (integer → int, number → decimal, boolean → bool, date → date, date-time → datetime, uuid → uuid, array → list, object → object, défaut string) ; x-keys → clés PK/FK/UK (genre er) ; description → commentaire (genre er) ; genre class : attributs publics +type nom"
+    stockage: getSource() n'écrit JAMAIS le contenu résolu ; getModel() l'expose (ids <boîte>#<rang>) ; proprietes_exclues s'applique au contenu résolu
+    rechargement: la détection d'un changement du schéma source et le rechargement (re-setSource) appartiennent à l'hôte
   deplacement:
     geste: "appui sur une boîte (hors poignée de lien) puis glissement : la boîte suit, aimantée sur grid, ses relations se retracent en direct ; une sélection multiple se déplace d'un bloc ; Échap pendant le glissement annule ; un seul urban-class-change au relâchement"
     clavier: flèches = un pas de grille ; Maj + flèches = 4 pas

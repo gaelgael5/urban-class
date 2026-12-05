@@ -31,6 +31,15 @@ function escapeXml(text: string): string {
 interface Pen {
   palette: Palette;
   parts: string[];
+  /** Ids sélectionnés : leurs éléments portent data-selected. */
+  selected: ReadonlySet<string>;
+}
+
+/** L'attribut data-item-id, plus data-selected si l'id est
+ * sélectionné (le surlignage est fait en CSS par l'élément). */
+function itemAttrs(pen: Pen, id: string): string {
+  const selected = pen.selected.has(id) ? ' data-selected="true"' : '';
+  return `data-item-id="${ escapeXml(id) }"${ selected }`;
 }
 
 function vectorOf(direction: Direction): Position {
@@ -58,7 +67,7 @@ function polyline(points: Position[]): string {
 function renderClassBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
-  parts.push(`<g data-item-id="${ escapeXml(box.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, box.id) }>`);
   parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
     + ` height="${ height }" rx="3" fill="${ palette.surface }"`
     + ` stroke="${ palette.border }" stroke-width="1"/>`);
@@ -89,7 +98,7 @@ function renderClassBox(pen: Pen, box: BoxLayout): void {
         ? ' text-decoration="underline"'
         : '';
       const style = line.italic ? ' font-style="italic"' : '';
-      parts.push(`<text data-item-id="${ escapeXml(line.id) }"`
+      parts.push(`<text ${ itemAttrs(pen, line.id) }`
         + ` x="${ x + PAD_X }" y="${ lineY + 13 }"`
         + ` font-size="${ FONT_SIZE }"`
         + ` font-family="${ escapeXml(pen.palette.fontFamilyMono) }"`
@@ -107,7 +116,7 @@ function renderClassBox(pen: Pen, box: BoxLayout): void {
 function renderEntityBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
-  parts.push(`<g data-item-id="${ escapeXml(box.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, box.id) }>`);
   parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
     + ` height="${ height }" rx="3" fill="${ palette.surface }"`
     + ` stroke="${ palette.border }" stroke-width="1"/>`);
@@ -131,7 +140,7 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
     const tooltip = row.comment !== null
       ? `<title>${ escapeXml(row.comment) }</title>`
       : '';
-    parts.push(`<g data-item-id="${ escapeXml(row.id) }">${ tooltip }`
+    parts.push(`<g ${ itemAttrs(pen, row.id) }>${ tooltip }`
       + `<text x="${ typeX }" y="${ rowY + 13 }"`
       + ` font-size="${ FONT_SIZE }" font-family="${
         escapeXml(palette.fontFamilyMono) }"`
@@ -153,10 +162,41 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
   parts.push('</g>');
 }
 
+/** Poignée de tracé d'une relation, au bord droit de l'en-tête —
+ * dessin vivant seulement (montrée par CSS au survol ou à la
+ * sélection), jamais dans l'export (standaloneSvg ne la demande
+ * pas). */
+function renderHandle(pen: Pen, box: BoxLayout): void {
+  const { palette, parts } = pen;
+  const { x, y, width } = box.rect;
+  parts.push(`<circle class="uc-handle"`
+    + ` data-connect-from="${ escapeXml(box.id) }"`
+    + ` cx="${ x + width }" cy="${ y + box.headerHeight / 2 }" r="6"`
+    + ` fill="${ palette.surface }" stroke="${ palette.accent }"`
+    + ` stroke-width="1.5"/>`);
+}
+
+/** Chevron des outils d'objet (proprietes.itemTools), au coin
+ * haut-droit — dessin vivant seulement, jamais dans l'export. */
+function renderToolsToggle(pen: Pen, box: BoxLayout): void {
+  const { palette, parts } = pen;
+  const { x, y, width } = box.rect;
+  const cx = x + width;
+  parts.push(`<g class="uc-tools-toggle"`
+    + ` data-tools-for="${ escapeXml(box.id) }">`
+    + `<circle cx="${ cx }" cy="${ y }" r="6"`
+    + ` fill="${ palette.surface }" stroke="${ palette.accent }"`
+    + ` stroke-width="1.5"/>`
+    + `<path d="M ${ cx - 1.5 } ${ y - 2.5 } L ${ cx + 1.5 } ${ y }`
+    + ` L ${ cx - 1.5 } ${ y + 2.5 }" fill="none"`
+    + ` stroke="${ palette.accent }" stroke-width="1.5"`
+    + ` stroke-linecap="round" stroke-linejoin="round"/></g>`);
+}
+
 function renderNoteBox(pen: Pen, box: BoxLayout): void {
   const { palette, parts } = pen;
   const { x, y, width, height } = box.rect;
-  parts.push(`<g data-item-id="${ escapeXml(box.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, box.id) }>`);
   parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
     + ` height="${ height }" rx="3" fill="${ palette.noteFill }"`
     + ` stroke="${ palette.noteBorder }" stroke-width="1"/>`);
@@ -311,7 +351,7 @@ function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
   const start = points[0];
   const end = points[points.length - 1];
 
-  parts.push(`<g data-item-id="${ escapeXml(edge.id) }">`);
+  parts.push(`<g ${ itemAttrs(pen, edge.id) }>`);
   if (genre === 'class') {
     // marqueur : triangle / flèche côté to (fin), losange côté from
     // (début) pour composition et agrégation
@@ -406,15 +446,19 @@ export interface RenderResult {
 /**
  * Le contenu SVG du diagramme (sans l'élément <svg> enveloppant).
  * `unknownCount` : nombre de lignes non interprétées, signalées par
- * un repère discret.
+ * un repère discret. `selected` : ids dont les éléments portent
+ * data-selected (surlignage CSS côté élément).
  */
 export function renderDiagram(
   model: ClassModel,
   layout: Layout,
   palette: Palette,
-  unknownCount = 0
+  unknownCount = 0,
+  selected: ReadonlySet<string> = new Set(),
+  handles = false,
+  tools = false
 ): string {
-  const pen: Pen = { palette, parts: [] };
+  const pen: Pen = { palette, parts: [], selected };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
 
   for (const noteEdge of layout.noteEdges) {
@@ -432,6 +476,19 @@ export function renderDiagram(
       renderEntityBox(pen, box);
     } else {
       renderNoteBox(pen, box);
+      continue;
+    }
+    if (handles || tools) {
+      // montrées par CSS au survol de la boîte qui précède, ou quand
+      // elle est sélectionnée (sélecteur frère adjacent)
+      pen.parts.push('<g class="uc-affordances">');
+      if (handles) {
+        renderHandle(pen, box);
+      }
+      if (tools) {
+        renderToolsToggle(pen, box);
+      }
+      pen.parts.push('</g>');
     }
   }
   if (unknownCount > 0) {

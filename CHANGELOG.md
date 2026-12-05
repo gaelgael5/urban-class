@@ -6,6 +6,150 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Outils d'objet injectés, annuler/rétablir au dessin
+(ajout mineur au contrat)
+
+- Nouvelle propriété `itemTools` (`[{ name, label, svg }]`, défaut
+  `[]`) : l'hôte injecte des outils d'objet. Un chevron apparaît au
+  coin haut-droit d'une boîte survolée ou sélectionnée et déplie un
+  petit panneau vers le bas, à droite de l'objet : une icône SVG par
+  outil, libellé au survol. Un clic referme le panneau et émet le
+  nouvel événement `urban-class-tool` `{ tool, id }` — l'action
+  appartient à l'hôte, le composant ne touche à rien. Liste vide ou
+  `readonly` : pas de chevron ; jamais dans l'export SVG. La démo
+  injecte un outil « Supprimer du diagramme » qui appelle
+  `remove([id])` (la boîte part avec ses relations, annulable).
+- Annuler/rétablir utilisables sur le dessin : `Ctrl+Z` annule,
+  `Ctrl+Maj+Z` ou `Ctrl+Y` rétablit, et la barre porte les boutons
+  ↶/↷ (inactifs à vide ou en `readonly`). Consigné au contrat
+  (`comportements.annulation`).
+- Rattachement d'une liste de références au diagramme
+  (`updateDiagram({ extend: { references } })`, annexe
+  `diagram.references`) : désormais couvert par des tests navigateur
+  et une étape smoke via la grille du site (« + Rattacher un
+  objet ») — le comportement existait déjà.
+
+### Boîtes par référence : le contenu se résout au chargement
+(epic « Objets référencés » — ajout mineur au contrat ; décision de
+Gael : « le contenu des références ne doit pas être sur le disque »)
+
+- Annexe : `items.<id>.contenu: reference` — la boîte (classe ou
+  entité) tire ses membres de l'objet pointé par sa `reference` ; le
+  Mermaid ne porte que l'en-tête et `getSource()` n'écrit JAMAIS le
+  contenu résolu.
+- Nouveau délégué facultatif `schemaResolver(reference) →
+  Promise<JSON Schema>`, posé une fois par l'hôte. À chaque
+  chargement, le composant résout les boîtes marquées sans bloquer :
+  le dessin s'affiche tout de suite (boîtes en en-tête seul) et se
+  complète à l'arrivée ; les réponses d'un chargement périmé sont
+  ignorées. Conversion documentée au contrat (title → libellé,
+  properties → attributs, type/format → type, x-keys → PK/FK/UK,
+  description → commentaire er).
+- Nouvel événement `urban-class-resolved` `{ failed }` quand tout
+  est réglé ; nouveau code `REFERENCE_UNRESOLVED` (avertissement :
+  résolveur absent, rejet ou schéma illisible — le chargement
+  n'échoue jamais pour ça) ; nouveau code `REFERENCE_LOCKED` : le
+  contenu résolu appartient au schéma (`insertMember`, retrait ou
+  modification d'un membre résolu refusés ; libellé, position,
+  description, `proprietes_exclues` et sélection restent libres).
+- `getModel()` expose le contenu résolu (ids `<boîte>#<rang>`) ;
+  `proprietes_exclues` s'y applique. La détection d'un changement du
+  schéma source et le rechargement appartiennent à l'hôte :
+  recharger = re-`setSource`. Python (`urban_class.parse`) inchangé —
+  il lit l'annexe telle quelle et ne résout rien.
+- Site : la boîte à outils gagne deux modes — « Référence » (défaut,
+  la boîte pointe le schéma par son nom de fichier) et « Photo »
+  (champs copiés, comportement d'avant) — et un bouton « Recharger »
+  qui re-résout le document.
+
+### Tracer une relation d'une boîte à une autre
+(ticket « Tracer une relation », événement du contrat
+`urban-class-connect`)
+
+- Chaque boîte (survolée ou sélectionnée) montre une poignée à
+  droite de son en-tête : la tirer (ou Alt+appui n'importe où sur la
+  boîte) dessine une flèche provisoire ; relâchée sur une boîte —
+  elle-même comprise — le composant émet `urban-class-connect`
+  `{ from, to, genre, apply }`, annulable. Sans `preventDefault`, la
+  relation par défaut est insérée puis sélectionnée : genre class,
+  association `From --> To` ; genre er, la boîte de départ est le
+  côté « plusieurs » (`FROM }o--|| TO`), comme les relationships
+  d'Ossie. Un seul `urban-class-change`, annulable d'un coup.
+  Relâché dans le vide ou Échap : rien. `readonly` : pas de poignée,
+  tracé inerte. La poignée n'apparaît jamais dans `exportSvg()`.
+- Après `preventDefault`, `apply(relation)` insère le choix de
+  l'hôte (`insertRelation`) et sélectionne la relation. Le site de
+  démonstration montre le geste : une petite fenêtre demande type,
+  cardinalités et libellé avant d'appeler `apply` — chez Ossie, ce
+  rôle revient au formulaire de relationship.
+
+### insertRelation par clef d'objet
+(epic « Objets référencés » — ajout mineur au contrat)
+
+- `insertRelation({ from, to, … })` : `from` et `to` acceptent, en
+  plus du nom de boîte, `{ cle: "…" }`, résolu par la référence
+  d'annexe des boîtes (`items.<id>.reference.cle`). Clef introuvable
+  → `UNKNOWN_ID` ; clef portée par plusieurs boîtes → `DUPLICATE_ID`
+  (on ne devine jamais) ; mélange nom / clef accepté. Le smoke du
+  site relie deux objets déposés depuis la boîte à outils par leurs
+  clefs de schéma.
+
+### Libellé éditable, édition sur place, propriétés exclues
+(suite du ticket « Sélection, propriétés et références »)
+
+- `update(id, { label })` modifie le libellé d'une classe ou d'une
+  entité (`class X["…"]`) ; un libellé vide (ou égal au nom) le
+  retire ; un guillemet saisi s'écrit `#34;` dans le Mermaid stocké
+  (relu à l'identique en TypeScript et en Python). Dans la grille du
+  site, le libellé n'est plus en lecture seule.
+- Édition sur place : double-clic sur une boîte → son libellé
+  s'édite dans le dessin ; double-clic sur une note (jaune) → son
+  texte. Entrée valide, Échap abandonne, `readonly` n'ouvre rien.
+  Les membres s'éditeront avec le ticket « Éditer les membres sur le
+  dessin ».
+- Annexe (ajout mineur au contrat) :
+  `items.<id>.proprietes_exclues: [noms]` — un objet (notamment
+  référencé vers un vrai objet de l'hôte) montre toutes ses
+  propriétés, ou tout sauf cette liste : les exclues disparaissent du
+  dessin et de l'export mais restent dans le document et le modèle.
+  La grille du site les coche et décoche sur les objets référencés.
+
+### Site de démonstration : boîte à outils JSON Schema
+
+- Colonne « Boîte à outils » à gauche (démo seulement) : des objets
+  décrits en JSON Schema (`site/public/schemas/`), filtrables, à
+  glisser dans le diagramme (ou double-clic). Le dépôt n'utilise que
+  le contrat : `insertBox` + `insertMember` (types et clés PK/FK
+  déduits du schéma — `type`/`format`, `x-keys`, `description` en
+  commentaire d'attribut), puis le schéma d'origine (`$id`) accroché
+  à la boîte en référence d'annexe (`reference`,
+  `type: json-schema`). Nom de boîte selon le genre : PascalCase
+  (class), MAJUSCULES_SOULIGNÉES (er). Un objet déjà présent est
+  signalé (DUPLICATE_ID) et sélectionné au lieu d'être dupliqué.
+
+### Méthodes d'insertion et de retrait
+(début du ticket « Ajouter et supprimer classes, entités et notes »)
+
+- `insertBox({ id, label?, position? })` ajoute une classe ou une
+  entité (position aimantée sur `grid` si donnée, placement
+  automatique sinon), `insertMember(boxId, member, index?)` un membre
+  ou un attribut (le bloc `{ }` s'ouvre au besoin, l'id
+  `<boîte>#<rang>` est rendu), `insertRelation({ from, to, type?,
+  label?, cardinality? })` une relation — défauts du contrat :
+  association (class), exactly-one → zero-or-more (er) — et
+  `insertNote({ for?, text, position? })` une note (class seulement,
+  GENRE_MISMATCH sinon). Chaque insertion est une action annulable ;
+  l'identifiant généré d'une relation ou d'une note s'écrit en
+  commentaire `%% @…` dès l'insertion.
+- `remove(ids)` retire boîtes (avec leurs relations, leurs notes
+  rattachées et leurs entrées d'annexe), membres, relations et notes ;
+  la sélection est purgée des ids retirés. Sans argument, `remove()`
+  reste celui du DOM (même règle qu'urban-sequence).
+- Codes : DUPLICATE_ID (boîte déjà présente), UNKNOWN_ID,
+  PARSE_ERROR (nom impossible à écrire en Mermaid), READONLY.
+- Reste du ticket : boîte à outils intégrée au composant
+  (`toolbox="default"`).
+
 ### Parseur Python en lecture, parité testée
 (ticket « Parseur Python (`urban_class.parse`) »)
 
@@ -22,6 +166,47 @@ une rupture du contrat est une version majeure).
   TypeScript des 27 fixtures partagées, et
   `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
   exécute les deux (`URBAN_CLASS_TS_MODELS`).
+
+### Sélection au clic et grille de propriétés
+(début du ticket « Sélection, propriétés et références »)
+
+- Composant : clic au plus près (boîte, membre, relation, note —
+  chaque élément SVG porte `data-item-id`), curseur main au survol,
+  Ctrl/Cmd ajoute ou retire, clic dans le vide ou Échap vide la
+  sélection, surlignage à l'accent du thème ; événement annulable
+  `urban-class-select` `{ items, apply }` du contrat
+  (`preventDefault()` : l'hôte affiche sa grille) ; `select(ids)`
+  programmatique surligne sans émettre.
+- Site : onglet « Propriétés » (ouvert par défaut) avec la grille de
+  l'hôte reprise d'urban-sequence — propriétés de l'élément cliqué
+  (libellé de relation et texte de note modifiables par `apply`,
+  description Markdown et référence vers un objet de l'hôte sur
+  l'annexe, le reste en lecture seule pour l'instant), et références
+  du diagramme (`updateDiagram`) quand rien n'est sélectionné.
+- Reste du ticket : lasso, petite fenêtre intégrée (défaut sans
+  `preventDefault`), délégué `textEditor`, pictogramme de lien.
+
+### Site de démonstration : surfaces de travail pleine hauteur
+
+- Le composant et le panneau Mermaid / Annexe / Modèle descendent
+  jusqu'en bas de l'écran, quelle que soit la hauteur de la fenêtre ;
+  chaque surface défile en interne, la page ne défile plus. En
+  disposition colonne (petits écrans), le défilement naturel de la
+  page est conservé.
+
+### Site de démonstration : onglets réparés
+
+- Les onglets Mermaid / Annexe / Modèle ne basculaient pas :
+  `display: flex` des panneaux l'emportait sur l'attribut `hidden`.
+  Corrigé (`.onglet[hidden]`), et le smoke test du site vérifie
+  désormais qu'un seul panneau est visible et que le clic bascule.
+
+### Site de démonstration : barre de séparation
+
+- Une barre verticale entre le composant et le panneau
+  Mermaid / Annexe / Modèle répartit la largeur au glisser (ou aux
+  flèches gauche/droite au clavier) ; double-clic : répartition par
+  défaut. Masquée quand la page passe en colonne (petits écrans).
 
 ### Vue source et site de démonstration
 (ticket « Vue source et site de démonstration »)

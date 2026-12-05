@@ -15,14 +15,31 @@
 
 * { box-sizing: border-box; }
 
+/* la page occupe l'écran : les surfaces de travail descendent
+ * jusqu'en bas, chacune défile en interne */
+html, body { height: 100%; }
+
 body {
   margin: 0;
   padding: 16px;
+  display: flex;
+  flex-direction: column;
   background: var(--fond);
   color: var(--texte);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   line-height: 1.45;
+}
+
+header { flex: none; }
+
+/* la page se construit dans #app (site/demo.js) : il occupe toute la
+ * hauteur et distribue header / espace en colonne */
+#app {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 header h1 {
@@ -45,7 +62,8 @@ code {
   display: flex;
   gap: 12px;
   align-items: stretch;
-  min-height: 70vh;
+  flex: 1;
+  min-height: 0;
 }
 
 .cadre {
@@ -62,12 +80,82 @@ code {
   min-width: 0;
 }
 
+/* boîte à outils (démo) : objets JSON Schema à glisser */
+.outils {
+  flex: 0 0 210px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+
+.outils input[type="search"] {
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--texte);
+}
+
+.outils-modes {
+  display: flex;
+  gap: 4px;
+}
+
+.outils-modes button { flex: 1; }
+
+.outils-liste {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.outil {
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  padding: 6px 8px;
+  background: var(--surface);
+  cursor: grab;
+}
+
+.outil:hover { border-color: var(--accent); }
+
+.outil-nom { font-weight: 600; }
+
+.outil-champs {
+  color: var(--estompe);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .panneau {
   flex: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
   max-width: 44%;
+}
+
+.separateur {
+  flex: none;
+  width: 6px;
+  align-self: stretch;
+  border-radius: 3px;
+  cursor: col-resize;
+  background: var(--bord);
+  touch-action: none;
+}
+
+.separateur:hover,
+.separateur:focus-visible {
+  background: var(--accent);
+  outline: none;
 }
 
 .titre {
@@ -157,11 +245,130 @@ button.actif {
   flex-direction: column;
 }
 
+/* display:flex l'emporterait sur l'attribut hidden (règle UA) */
+.onglet[hidden] { display: none; }
+
 .legende {
   color: var(--estompe);
   font-size: 12px;
   margin-bottom: 4px;
 }
+
+/* Grille de propriétés de l'hôte (reprise d'urban-sequence) */
+.onglet .grille {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 2px;
+}
+
+.grille-vide {
+  margin: 4px 0;
+  color: var(--estompe);
+}
+
+.grille-titre {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.grille-lignes {
+  display: grid;
+  grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.grille-lignes > label {
+  color: var(--estompe);
+  font-size: 13px;
+}
+
+.grille-lignes input[type="text"],
+.grille-lignes select,
+.grille-lignes textarea {
+  width: 100%;
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--texte);
+}
+
+.grille-lignes textarea { resize: vertical; }
+
+.grille-fixe {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.grille-sous-titre {
+  margin: 12px 0 6px;
+  color: var(--estompe);
+  font-size: 13px;
+}
+
+.grille-references { display: grid; gap: 6px; }
+
+.grille-reference {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr)
+    minmax(0, 1.2fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.grille-reference input {
+  min-width: 0;
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--bord);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--texte);
+}
+
+.grille-ajouter { margin-top: 8px; }
+
+.grille-exclusions { display: grid; gap: 4px; }
+
+.grille-exclusion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+/* Popup de démo du tracé de relation (urban-class-connect) */
+.relation-dialogue {
+  border: 1px solid var(--bord);
+  border-radius: 4px;
+  padding: 14px;
+  min-width: 320px;
+  color: var(--texte);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.relation-dialogue::backdrop {
+  background: rgba(19, 35, 46, 0.25);
+}
+
+.relation-dialogue .titre { margin-bottom: 10px; }
+
+.relation-actions {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+
+.grille-erreur {
+  margin-top: 8px;
+  color: var(--erreur);
+  font-size: 13px;
+}
+
+.grille-erreur:empty { display: none; }
 
 .onglet pre {
   flex: 1;
@@ -177,6 +384,13 @@ button.actif {
 }
 
 @media (max-width: 960px) {
-  #espace { flex-direction: column; }
-  .panneau { max-width: none; }
+  /* en colonne, la page reprend son défilement naturel */
+  html, body { height: auto; }
+  #espace { flex-direction: column; flex: none; }
+  .panneau { max-width: none; min-height: 320px; }
+  .separateur { display: none; }
+  /* une largeur posée à la barre ne vaut plus en colonne */
+  .colonne { flex: none !important; }
+  .outils { flex: none; }
+  .outils-liste { max-height: 220px; }
 }
