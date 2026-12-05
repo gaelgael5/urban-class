@@ -1,0 +1,75 @@
+/**
+ * Thème par variables CSS `--urban-class-*` posées sur l'élément
+ * (même mécanisme qu'urban-dmn : les custom properties héritent dans
+ * le shadow tree ; sans variable, l'apparence par défaut, sobre et
+ * cohérente avec urban-dmn).
+ *
+ * Deux palettes : « live » (références var() — le SVG affiché suit
+ * les variables à chaud) et « résolue » (valeurs calculées — pour un
+ * SVG autonome, getDiagramSvg).
+ */
+
+export interface Palette {
+  fontFamily: string;
+  fontFamilyMono: string;
+  text: string;
+  muted: string;
+  accent: string;
+  surface: string;
+  border: string;
+  noteFill: string;
+  noteBorder: string;
+}
+
+export const DEFAULTS: Palette = {
+  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  fontFamilyMono:
+    "ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace",
+  text: '#13232e',
+  muted: '#64727b',
+  accent: '#0f5c55',
+  surface: '#ffffff',
+  border: '#b9c7cc',
+  noteFill: '#fdf6d8',
+  noteBorder: '#d6c47e'
+};
+
+const VARIABLES: Record<keyof Palette, string> = {
+  fontFamily: '--urban-class-font-family',
+  fontFamilyMono: '--urban-class-font-family-mono',
+  text: '--urban-class-text',
+  muted: '--urban-class-muted',
+  accent: '--urban-class-accent',
+  surface: '--urban-class-surface',
+  border: '--urban-class-border',
+  noteFill: '--urban-class-note-background',
+  noteBorder: '--urban-class-note-border'
+};
+
+/** Palette en références var() : le rendu suit le thème à chaud. */
+export function livePalette(): Palette {
+  const out = {} as Record<keyof Palette, string>;
+  for (const key of Object.keys(VARIABLES) as Array<keyof Palette>) {
+    out[key] = `var(${ VARIABLES[key] }, ${ DEFAULTS[key] })`;
+  }
+  return out as unknown as Palette;
+}
+
+/** Palette résolue sur un élément : pour un SVG autonome. */
+export function resolvedPalette(element: Element): Palette {
+  const style = getComputedStyle(element);
+  const out = {} as Record<keyof Palette, string>;
+  for (const key of Object.keys(VARIABLES) as Array<keyof Palette>) {
+    const value = style.getPropertyValue(VARIABLES[key]).trim();
+    out[key] = value === '' ? DEFAULTS[key] : value;
+  }
+  return out as unknown as Palette;
+}
+
+/** La famille de police effective d'un élément (pour la mesure). */
+export function effectiveFontFamily(element: Element): string {
+  const style = getComputedStyle(element);
+  const variable = style
+    .getPropertyValue('--urban-class-font-family').trim();
+  return variable === '' ? DEFAULTS.fontFamily : variable;
+}

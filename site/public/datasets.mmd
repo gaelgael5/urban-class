@@ -1,0 +1,29 @@
+erDiagram
+  CLIENT {
+    string id PK
+    string nom
+    string email UK "unique, sert d'identifiant de connexion"
+  }
+  COMMANDE {
+    string id PK
+    string client_id FK
+    date creee_le
+    decimal total
+  }
+  LIGNE_COMMANDE {
+    string id PK
+    string commande_id FK
+    string produit_id FK
+    int quantite
+  }
+  PRODUIT {
+    string id PK
+    string libelle
+    decimal prix
+  }
+  %% @r-passe
+  CLIENT ||--o{ COMMANDE : passe
+  %% @r-cont
+  COMMANDE ||--|{ LIGNE_COMMANDE : contient
+  %% @r-ref
+  PRODUIT ||--o{ LIGNE_COMMANDE : "est référencé par"

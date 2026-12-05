@@ -1,0 +1,37 @@
+classDiagram
+  direction TB
+  class Commande {
+    <<entity>>
+    +String reference
+    +Date creeeLe
+    -List~LigneCommande~ lignes
+    +total() Decimal
+    +ajouter(ligne) void
+  }
+  class LigneCommande {
+    +int quantite
+    +prixUnitaire() Decimal
+  }
+  class Client {
+    +String nom
+    +String email
+    +commander() Commande
+  }
+  class Remise {
+    <<interface>>
+    +appliquer(montant) Decimal
+  }
+  class RemiseFidelite {
+    +int points
+    +appliquer(montant) Decimal
+  }
+  %% @r-cont
+  Commande "1" *-- "1..*" LigneCommande : contient
+  %% @r-passe
+  Client "1" --> "0..*" Commande : passe
+  %% @r-real
+  RemiseFidelite ..|> Remise
+  %% @r-dep
+  Commande ..> Remise : applique
+  %% @n-agg
+  note for Commande "Agrégat racine : la commande fait foi sur ses lignes."

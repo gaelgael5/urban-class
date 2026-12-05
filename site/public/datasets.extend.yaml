@@ -1,0 +1,23 @@
+version: 1
+diagram:
+  references:
+    - cle: domaines/ventes
+      type: domaine
+      nom: Ventes
+items:
+  CLIENT:
+    position: { x: 40, y: 40 }
+    reference:
+      cle: datasets/client
+      type: dataset
+      nom: Client
+  COMMANDE:
+    position: { x: 360, y: 40 }
+    reference:
+      cle: datasets/commande
+      type: dataset
+      nom: Commande
+  LIGNE_COMMANDE:
+    position: { x: 360, y: 320 }
+  PRODUIT:
+    position: { x: 40, y: 320 }

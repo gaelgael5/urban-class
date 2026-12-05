@@ -1,0 +1,115 @@
+/**
+ * Test de fumée du site de démonstration construit (dist-site) :
+ * sert le dossier en HTTP, ouvre la page en Chromium headless et
+ * vérifie le contenu de démonstration — l'exemple « classes » est
+ * chargé dans l'élément, la réécriture sans perte (onglet Mermaid),
+ * l'annexe et le modèle, puis l'exemple entité-relation.
+ *
+ * Usage : node scripts/smoke-site.mjs [dist-site]
+ */
+
+import { chromium } from 'playwright';
+import http from 'node:http';
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+
+const ROOT = process.argv[2] ?? 'dist-site';
+const MIME = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+  '.mmd': 'text/plain', '.yaml': 'text/yaml', '.map': 'application/json'
+};
+
+const server = http.createServer((request, response) => {
+  let relative = decodeURIComponent(request.url.split('?')[0]);
+  if (relative.endsWith('/')) {
+    relative += 'index.html';
+  }
+  try {
+    const data = readFileSync(path.join(ROOT, relative));
+    response.setHeader('content-type',
+      MIME[path.extname(relative)] ?? 'application/octet-stream');
+    response.end(data);
+  } catch {
+    response.statusCode = 404;
+    response.end('not found');
+  }
+});
+
+const failures = [];
+const check = (label, ok) => {
+  console.log((ok ? 'ok  ' : 'FAIL') + ' — ' + label);
+  if (!ok) {
+    failures.push(label);
+  }
+};
+
+server.listen(0, async () => {
+  const port = server.address().port;
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
+    args: [ '--no-sandbox' ]
+  });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 800 }
+    });
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+
+    const textOf = (id) => page.evaluate(
+      (target) => document.getElementById(target)?.textContent ?? '', id);
+
+    await page.goto(`http://127.0.0.1:${ port }/`);
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('classDiagram'));
+
+    const expected = readFileSync(
+      path.join(ROOT, 'classes.mmd'), 'utf8');
+    check('l’exemple « classes » est chargé, réécrit sans perte',
+      await textOf('source-mermaid') === expected);
+
+    const svgCount = await page.evaluate(() =>
+      document.getElementById('editeur')
+        ?.shadowRoot?.querySelectorAll('svg').length ?? 0);
+    check('le dessin SVG est rendu dans le Shadow DOM', svgCount > 0);
+
+    const annexe = await textOf('source-annexe');
+    check('l’onglet Annexe montre les positions',
+      annexe.includes('position') && annexe.includes('Commande'));
+
+    const modele = await textOf('modele');
+    check('l’onglet Modèle expose getModel()',
+      modele.includes('"genre": "class"')
+      && modele.includes('"boxes"'));
+
+    // exemple entité-relation
+    await page.click('[data-exemple="datasets"]');
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('erDiagram'));
+    const expectedEr = readFileSync(
+      path.join(ROOT, 'datasets.mmd'), 'utf8');
+    check('l’exemple entité-relation est chargé, réécrit sans perte',
+      await textOf('source-mermaid') === expectedEr);
+    check('le modèle passe au genre er',
+      (await textOf('modele')).includes('"genre": "er"'));
+
+    check('aucune erreur JavaScript', pageErrors.length === 0);
+    if (pageErrors.length > 0) {
+      console.log('   erreurs :', pageErrors.slice(0, 3).join(' // '));
+    }
+  } catch (error) {
+    failures.push('exception : ' + error);
+    console.error(error);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+
+  if (failures.length > 0) {
+    console.error(`\n${ failures.length } échec(s)`);
+    process.exit(1);
+  }
+  console.log('\nsmoke du site : tout passe');
+});

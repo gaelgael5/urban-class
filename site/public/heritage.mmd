@@ -1,0 +1,34 @@
+classDiagram
+  class Document {
+    <<abstract>>
+    +String titre
+    +Date creeLe
+    +afficher()* void
+    +compter()$ int
+  }
+  class Exportable {
+    <<interface>>
+    +exporter(format) Blob
+  }
+  class Rapport {
+    +List~Section~ sections
+    +afficher() void
+  }
+  class Facture {
+    +Decimal montant
+    +afficher() void
+  }
+  class Devis {
+    +Date validite
+    +afficher() void
+  }
+  class Section {
+    +String texte
+  }
+  Document <|-- Rapport
+  Document <|-- Facture
+  Document <|-- Devis
+  Exportable <|.. Rapport
+  Exportable <|.. Facture
+  Rapport "1" o-- "0..*" Section : compose
+  Facture -- Devis : issue de
