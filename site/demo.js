@@ -251,7 +251,14 @@ function createPropertyGrid(root) {
     };
     let extra = null;
 
-    fixed('Identifiant', item.id);
+    if (item.kind === 'class' || item.kind === 'entity') {
+      // le nom est l'identifiant Mermaid : le changer renomme la
+      // boîte (update(id, { id }) — relations, notes et annexe
+      // suivent ; nom pris → DUPLICATE_ID affiché)
+      text('Nom', (it) => it.id, (value) => ({ id: value }));
+    } else {
+      fixed('Identifiant', item.id);
+    }
     if (item.kind === 'class') {
       text('Libellé', (it) => it.label, (value) => ({ label: value }));
       if (item.annotation !== null) {
@@ -465,7 +472,14 @@ function createPropertyGrid(root) {
       }
       const item = selectedItem(editor);
       if (item === null) {
-        buildDiagram(editor);
+        // l'élément a pu être renommé : la sélection du composant
+        // suit le nouveau nom, la grille la rejoint
+        const selection = editor.getSelection();
+        if (selection.length === 1) {
+          build(selection[0], editor);
+        } else {
+          buildDiagram(editor);
+        }
       } else if (signature(item) !== current.signature) {
         build(item, editor);
       } else {

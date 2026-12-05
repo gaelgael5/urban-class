@@ -6,6 +6,60 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Déplacer une boîte au glisser-déposer ou au clavier
+(ticket « Déplacer une boîte au glisser-déposer ou au clavier » —
+le contrat `comportements.deplacement` prend corps)
+
+- **Glisser-déposer** : appui sur une boîte ou une note (hors
+  poignée de lien) puis glissement — la boîte suit le pointeur,
+  aimantée sur `grid` (8 px par défaut, `0` = au pixel), et ses
+  relations se retracent en direct. Si la boîte appartient à la
+  sélection, tout le bloc sélectionné se déplace d'un seul tenant.
+  Rien n'est écrit avant le relâchement : un seul
+  `urban-class-change`, une seule annulation pour tout le bloc ;
+  Échap pendant le glissement remet tout en place. Un déplacement de
+  quelques pixels sous le seuil reste un clic de sélection. Le
+  Mermaid ne change pas d'un octet : les positions vont dans
+  l'annexe (`items.<id>.position`).
+- **Clavier** : flèches = un pas de grille, Maj + flèches = 4 pas,
+  sur toute la sélection, une action annulable par appui. Sans
+  sélection, les flèches font défiler comme avant ; en lecture
+  seule, pas de déplacement.
+- **Hors de la zone visible** : une boîte déposée au-delà du bord
+  agrandit la zone ; une position négative est acceptée dans
+  l'annexe et ramenée dans le dessin à l'affichage, sans réécrire
+  les autres positions (ajout `comportements.deplacement.hors_zone`
+  au contrat).
+- Démo : glisser une boîte montre l'annexe se mettre à jour dans
+  l'onglet « Annexe ».
+
+### Boîte à outils intégrée, renommage, touche Suppr
+(fin du ticket « Ajouter et supprimer classes, entités et notes » —
+ajout mineur au contrat)
+
+- **Renommer une boîte** : `update(id, { id: nouveau })` réécrit
+  toutes les lignes qui la citent (relations, notes, membres sur une
+  ligne, annotations) et déplace ses entrées d'annexe — position et
+  référence suivent, le nom étant l'identifiant. Nom déjà pris →
+  `DUPLICATE_ID` (rien ne change) ; nom invalide → `INVALID_NAME`
+  (nouveau code) ; une ligne non comprise par le parseur qui cite le
+  nom → `RENAME_BLOCKED` (nouveau code), plutôt que casser la
+  réécriture sans perte — un commentaire `%%` ne bloque pas. Règle
+  de conversion des noms tapés documentée au README (`Mon client` →
+  `Mon_client`) ; la grille du site gagne un champ « Nom ».
+- **Boîte à outils intégrée** (`toolbox="default"`, masquable par
+  `"none"`, absente en lecture seule) : « Classe » ou « Entité »
+  selon le genre, « Note » (class seulement), « Relation ». Cliquer
+  un outil l'arme (bandeau d'aide, Échap ou re-clic désarme) : le
+  clic suivant sur le dessin pose la boîte à cet endroit, avec un
+  nom par défaut unique (`Classe1`…, `ENTITE1`…), sélectionnée et le
+  nom en édition sur place ; « Relation » arme le tracé — appui sur
+  une boîte puis glisser, sans poignée ni Alt (un simple clic
+  n'insère pas de relation réflexive).
+- **Touche Suppr** (ou Retour arrière) sur le dessin : retire la
+  sélection — une boîte part avec ses relations et ses notes
+  rattachées ; annulable ; inopérant en lecture seule.
+
 ### Outils d'objet injectés, annuler/rétablir au dessin
 (ajout mineur au contrat)
 

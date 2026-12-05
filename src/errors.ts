@@ -33,7 +33,12 @@ export type UrbanClassErrorCode =
   | 'REFERENCE_UNRESOLVED'
   /** Le contenu d'une boîte `contenu: reference` appartient au schéma
    * référencé : insertMember / retrait / modification refusés. */
-  | 'REFERENCE_LOCKED';
+  | 'REFERENCE_LOCKED'
+  /** Nom de boîte invalide pour Mermaid (règle au README). */
+  | 'INVALID_NAME'
+  /** Renommage refusé : une ligne non comprise par le parseur cite
+   * ce nom, la réécriture sans perte ne sait pas la corriger. */
+  | 'RENAME_BLOCKED';
 
 /** detail de l'événement `urban-class-error`. */
 export interface ErrorDetail {

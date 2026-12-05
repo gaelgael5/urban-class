@@ -27,6 +27,7 @@ import type {
 import { UrbanClassError } from '../errors.ts';
 import { cloneExtend, emptyExtend, mergeEntry } from './extend.ts';
 import { generateId } from './ids.ts';
+import { NAME_PATTERNS } from './names.ts';
 import type {
   AttributeNode,
   ClassCstNode,
@@ -1262,6 +1263,154 @@ export class UrbanClassDocument {
     for (const id of removed) {
       delete this.#extend.items[id];
       this.#memoryPositions.delete(id);
+    }
+  }
+
+  /** Renomme une boîte : réécrit toutes les lignes qui la citent
+   * (déclaration, membres sur une ligne, annotations, relations,
+   * notes) et déplace ses entrées d'annexe — celle de la boîte et
+   * celles de ses membres (`<nom>#<rang>`) — sous le nouveau nom.
+   * Le nom est l'identifiant d'une boîte : sans cela, position et
+   * référence seraient perdues. Nom invalide → INVALID_NAME ; nom
+   * déjà pris → DUPLICATE_ID ; une ligne non comprise par le parseur
+   * qui cite l'ancien nom → RENAME_BLOCKED (la réécriture sans perte
+   * ne sait pas la corriger ; un commentaire `%%` ne bloque pas). */
+  rename(oldId: string, newId: string): void {
+    if (newId === oldId) {
+      return;
+    }
+    const model = this.getModel();
+    if (!model.boxes.some((box) => box.id === oldId)) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `boîte inconnue : ${ oldId }`, { id: oldId });
+    }
+    if (!NAME_PATTERNS[this.genre].test(newId)) {
+      throw new UrbanClassError(
+        'INVALID_NAME',
+        `nom invalide pour un ${ this.genre === 'class'
+          ? 'classDiagram' : 'erDiagram' } : ${ newId }`,
+        { id: oldId });
+    }
+    if (model.boxes.some((box) => box.id === newId)) {
+      throw new UrbanClassError(
+        'DUPLICATE_ID', `nom déjà pris : ${ newId }`, { id: newId });
+    }
+
+    // une ligne gardée telle quelle (non comprise) qui cite le nom
+    // ne serait pas réécrite : refuser plutôt que casser le document
+    const escaped = oldId.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+    const cites = new RegExp(
+      `(^|[^A-Za-z0-9_.-])${ escaped }([^A-Za-z0-9_.-]|$)`);
+    const blocking = (raw: string): boolean =>
+      !/^\s*%%/.test(raw) && cites.test(raw);
+    const scan = (nodes: CstNode[]): string | null => {
+      for (const node of nodes) {
+        if (node.kind === 'raw' && blocking(node.raw)) {
+          return node.raw;
+        }
+        if (node.kind === 'namespace') {
+          const found = scan(node.children);
+          if (found !== null) {
+            return found;
+          }
+        }
+        if (node.kind === 'class' || node.kind === 'entity') {
+          for (const child of node.children) {
+            if (child.kind === 'raw' && blocking(child.raw)) {
+              return child.raw;
+            }
+          }
+        }
+      }
+      return null;
+    };
+    const line = scan(this.#parsed.nodes);
+    if (line !== null) {
+      throw new UrbanClassError(
+        'RENAME_BLOCKED',
+        `une ligne non comprise cite ${ oldId } : « ${ line.trim() } »`,
+        { id: oldId });
+    }
+
+    this.touch();
+    const swap = (value: string): string =>
+      value === oldId ? newId : value;
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        switch (node.kind) {
+          case 'class':
+          case 'entity':
+            if (node.name === oldId) {
+              node.name = newId;
+              node.dirty = true;
+            }
+            break;
+          case 'memberline':
+            if (node.target === oldId) {
+              node.target = newId;
+              node.dirty = true;
+            }
+            break;
+          case 'annotationline':
+            if (node.target === oldId) {
+              // pas de writer dédié (toujours écrit tel quel) :
+              // reconstruire la ligne ici
+              const indent = /^\s*/.exec(node.raw)?.[0] ?? '';
+              node.target = newId;
+              node.raw = `${ indent }<<${ node.value }>> ${ newId }`;
+            }
+            break;
+          case 'relation':
+            if (node.left === oldId || node.right === oldId) {
+              node.left = swap(node.left);
+              node.right = swap(node.right);
+              node.from = swap(node.from);
+              node.to = swap(node.to);
+              node.dirty = true;
+            }
+            break;
+          case 'errelation':
+            if (node.from === oldId || node.to === oldId) {
+              node.from = swap(node.from);
+              node.to = swap(node.to);
+              node.dirty = true;
+            }
+            break;
+          case 'note':
+            if (node.for === oldId) {
+              node.for = newId;
+              node.dirty = true;
+            }
+            break;
+          case 'namespace':
+            walk(node.children);
+            break;
+          default:
+            break;
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+
+    // l'annexe et les positions en mémoire suivent le nouveau nom
+    const moved = (id: string): string => id === oldId
+      ? newId
+      : id.startsWith(`${ oldId }#`)
+        ? `${ newId }${ id.slice(oldId.length) }`
+        : id;
+    for (const id of Object.keys(this.#extend.items)) {
+      const next = moved(id);
+      if (next !== id) {
+        this.#extend.items[next] = this.#extend.items[id];
+        delete this.#extend.items[id];
+      }
+    }
+    for (const [ id, position ] of [ ...this.#memoryPositions ]) {
+      const next = moved(id);
+      if (next !== id) {
+        this.#memoryPositions.delete(id);
+        this.#memoryPositions.set(next, position);
+      }
     }
   }
 }
