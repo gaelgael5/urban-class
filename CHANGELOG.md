@@ -6,6 +6,23 @@ une rupture du contrat est une version majeure).
 
 ## [Unreleased]
 
+### Parseur Python en lecture, parité testée
+(ticket « Parseur Python (`urban_class.parse`) »)
+
+- `urban_class.parse(mermaid, extend=None)` rend le même modèle que
+  `getModel()` côté TypeScript (dicts JSON-compatibles) : genres
+  class et er, orientation canonique des relations, membres analysés,
+  annexe (positions, entrées d'items, entrée du diagramme),
+  `UrbanClassError` typée (`UNSUPPORTED_DIAGRAM`, `PARSE_ERROR` avec
+  la ligne). Lecture seule : le composant TypeScript reste le seul à
+  écrire du Mermaid.
+- Identifiants générés identiques des deux côtés (FNV-1a sur
+  « kind:ligne:contenu », base36 6 caractères, doublons régénérés).
+- Parité prouvée : `scripts/dump-ts-models.mjs` écrit le modèle
+  TypeScript des 27 fixtures partagées, et
+  `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
+  exécute les deux (`URBAN_CLASS_TS_MODELS`).
+
 ### Vue source et site de démonstration
 (ticket « Vue source et site de démonstration »)
 

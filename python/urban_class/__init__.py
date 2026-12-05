@@ -13,7 +13,9 @@ The page then loads ``<path>/urban-class.js`` (ES module) and
 
 from pathlib import Path
 
-__all__ = [ "mount", "STATIC_DIR" ]
+from .parse import UrbanClassError, parse
+
+__all__ = [ "mount", "parse", "UrbanClassError", "STATIC_DIR" ]
 
 __version__ = "0.1.0"
 
