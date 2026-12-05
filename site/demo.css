@@ -70,6 +70,22 @@ code {
   max-width: 44%;
 }
 
+.separateur {
+  flex: none;
+  width: 6px;
+  align-self: stretch;
+  border-radius: 3px;
+  cursor: col-resize;
+  background: var(--bord);
+  touch-action: none;
+}
+
+.separateur:hover,
+.separateur:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+
 .titre {
   font-weight: 600;
   margin-bottom: 8px;
@@ -179,4 +195,7 @@ button.actif {
 @media (max-width: 960px) {
   #espace { flex-direction: column; }
   .panneau { max-width: none; }
+  .separateur { display: none; }
+  /* une largeur posée à la barre ne vaut plus en colonne */
+  .colonne { flex: none !important; }
 }

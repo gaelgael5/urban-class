@@ -23,6 +23,13 @@ une rupture du contrat est une version majeure).
   `python/tests/test_parity.py` vérifie l'égalité JSON exacte — la CI
   exécute les deux (`URBAN_CLASS_TS_MODELS`).
 
+### Site de démonstration : barre de séparation
+
+- Une barre verticale entre le composant et le panneau
+  Mermaid / Annexe / Modèle répartit la largeur au glisser (ou aux
+  flèches gauche/droite au clavier) ; double-clic : répartition par
+  défaut. Masquée quand la page passe en colonne (petits écrans).
+
 ### Vue source et site de démonstration
 (ticket « Vue source et site de démonstration »)
 

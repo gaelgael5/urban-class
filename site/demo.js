@@ -115,6 +115,10 @@ const PAGE = `
       </div>
       <urban-class id="editeur"></urban-class>
     </section>
+    <div class="separateur" id="separateur" role="separator"
+      aria-orientation="vertical" tabindex="0"
+      title="Glisser pour redimensionner (double-clic : réinitialiser)"
+      aria-label="Largeur du composant"></div>
     <aside class="cadre sources panneau">
       <div class="onglets" role="tablist">
         <button type="button" role="tab" id="onglet-mermaid"
@@ -294,6 +298,61 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       }
     });
   }
+
+  // barre de séparation : glisser (ou flèches) pour répartir la
+  // largeur entre le composant et le panneau ; double-clic remet la
+  // répartition par défaut (flex 3 / 2)
+  const colonne = document.getElementById('colonne-editeur');
+  const separateur = document.getElementById('separateur');
+  const panneau = app.querySelector('.panneau');
+  const MIN_LARGEUR = 260;
+
+  const poserLargeur = (largeur) => {
+    // la somme des deux blocs est constante pendant le glissement
+    const disponible = colonne.getBoundingClientRect().width
+      + panneau.getBoundingClientRect().width;
+    const bornee = Math.min(disponible - MIN_LARGEUR,
+      Math.max(MIN_LARGEUR, largeur));
+    colonne.style.flex = `0 0 ${ bornee }px`;
+    panneau.style.flex = '1 1 0';
+    panneau.style.maxWidth = 'none';
+    separateur.setAttribute('aria-valuenow',
+      String(Math.round((bornee / disponible) * 100)));
+  };
+
+  separateur.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    separateur.setPointerCapture(event.pointerId);
+    const depart = event.clientX;
+    const largeurDepart = colonne.getBoundingClientRect().width;
+    const bouger = (move) => {
+      poserLargeur(largeurDepart + (move.clientX - depart));
+    };
+    const lacher = () => {
+      separateur.removeEventListener('pointermove', bouger);
+      separateur.removeEventListener('pointerup', lacher);
+      separateur.removeEventListener('pointercancel', lacher);
+    };
+    separateur.addEventListener('pointermove', bouger);
+    separateur.addEventListener('pointerup', lacher);
+    separateur.addEventListener('pointercancel', lacher);
+  });
+
+  separateur.addEventListener('keydown', (event) => {
+    const pas = event.key === 'ArrowLeft' ? -24
+      : event.key === 'ArrowRight' ? 24 : 0;
+    if (pas !== 0) {
+      event.preventDefault();
+      poserLargeur(colonne.getBoundingClientRect().width + pas);
+    }
+  });
+
+  separateur.addEventListener('dblclick', () => {
+    colonne.style.flex = '';
+    panneau.style.flex = '';
+    panneau.style.maxWidth = '';
+    separateur.removeAttribute('aria-valuenow');
+  });
 
   loadExample('classes');
   // expose pour les tests du site
