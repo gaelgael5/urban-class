@@ -25,7 +25,8 @@ import type {
   ExportRequest,
   ExportResult
 } from '../contract/exportTypes.ts';
-import { plantUmlOfModel } from '../convert/toPlantUml.ts';
+import { fromPlantUml } from '../convert/fromPlantUml.ts';
+import { plantUmlOfModel, unknownLines } from '../convert/toPlantUml.ts';
 import { documentPositions, svgDrawing } from '../convert/toSvg.ts';
 import {
   ERROR_EVENT,
@@ -37,7 +38,7 @@ import {
   runExport, type ExportSource
 } from '../export/exportDiagram.ts';
 import { UrbanClassDocument } from '../model/document.ts';
-import { normalizeExtend } from '../model/extend.ts';
+import { emptyExtend, normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
 import { sanitizeName } from '../model/names.ts';
 import {
@@ -2605,6 +2606,100 @@ export class UrbanClassElement extends HTMLElement {
         'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
     }
     return plantUmlOfModel(doc.getModel(), doc.getMermaid());
+  }
+
+  /**
+   * Importe un Mermaid écrit ailleurs (contrat : importMermaid) →
+   * `{ warnings }`. Différences avec setSource : l'annexe repart de
+   * zéro, les identifiants manquants sont écrits tout de suite (le
+   * diagramme importé est considéré comme modifié — l'hôte reçoit un
+   * urban-class-change à sauvegarder), l'historique repart de zéro,
+   * et le résultat liste ce qui n'est pas éditable au dessin (lignes
+   * inconnues conservées). Un texte illisible lève PARSE_ERROR ou
+   * UNSUPPORTED_DIAGRAM sans remplacer le diagramme courant.
+   */
+  importMermaid(text: string): {
+    warnings: Array<{ message: string; code?: string; line?: number }>;
+  } {
+    if (this.readonly) {
+      const error = new UrbanClassError(
+        'READONLY', 'import demandé alors que readonly');
+      this.#emitError({ code: error.code, message: error.message });
+      throw error;
+    }
+    const parsed = parseDiagram(text);
+    if (!parsed.ok) {
+      this.#emitError({
+        code: parsed.error.code,
+        message: parsed.error.message,
+        line: parsed.error.line
+      });
+      throw new UrbanClassError(parsed.error.code, parsed.error.message,
+        { line: parsed.error.line });
+    }
+    // lisible : remplacer le document (annexe vide, états remis,
+    // historique à zéro — setSource fait déjà tout cela)
+    this.setSource({ mermaid: text, extend: emptyExtend() });
+    const doc = this.#doc!;
+    doc.touch(); // les identifiants manquants s'écrivent tout de suite
+    this.#snapshot = doc.getSource(); // l'historique repart d'ici
+    this.#emitChange();
+
+    const warnings: Array<{
+      message: string; code?: string; line?: number;
+    }> = parsed.warnings.map((warning) => ({
+      code: warning.code,
+      message: warning.message,
+      line: warning.line
+    }));
+    for (const line of unknownLines(doc.getMermaid())) {
+      warnings.push({
+        message: 'ligne conservée telle quelle, non éditable au '
+          + `dessin : « ${ line } »`
+      });
+    }
+    return { warnings };
+  }
+
+  /**
+   * Convertit un diagramme de classes PlantUML en Mermaid puis le
+   * charge (contrat : importPlantUml) → `{ warnings }` — les
+   * avertissements PLANTUML_UNSUPPORTED (ligne, motif) suivis de ceux
+   * de l'import Mermaid. PLANTUML_PARSE_ERROR ou UNSUPPORTED_DIAGRAM
+   * (séquence, entité-relation…) : le diagramme courant n'est pas
+   * remplacé.
+   */
+  importPlantUml(text: string): {
+    warnings: Array<{ message: string; code?: string; line?: number }>;
+  } {
+    if (this.readonly) {
+      const error = new UrbanClassError(
+        'READONLY', 'import demandé alors que readonly');
+      this.#emitError({ code: error.code, message: error.message });
+      throw error;
+    }
+    let converted: ReturnType<typeof fromPlantUml>;
+    try {
+      converted = fromPlantUml(text);
+    } catch (error) {
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code,
+          message: error.message,
+          line: error.line
+        });
+      }
+      throw error;
+    }
+    for (const warning of converted.warnings) {
+      this.#emitError({
+        code: warning.code,
+        message: warning.message,
+        line: warning.line
+      });
+    }
+    const result = this.importMermaid(converted.mermaid);
+    return { warnings: [ ...converted.warnings, ...result.warnings ] };
   }
 
   /** Ce que le composant sait exporter (standard d'export urban-*,

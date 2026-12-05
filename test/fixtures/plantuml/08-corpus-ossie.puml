@@ -1,0 +1,67 @@
+' extrait du corpus réel ossie-studio
+' (docs/etudes/9b17aa42-lecteur-plantuml/corpus/classes.puml,
+' bloc TaskDataType — style Java : type devant le nom, « ; » finals)
+@startuml TaskDataType
+class TaskResult{
+    TestRunId testRunId;
+    TaskId taskId;
+    TaskState state;
+}
+
+enum TaskState{
+    PASS,
+    FAIL,
+    SKIP,
+    CANCEL,
+    BLOCK,
+    WARNING
+}
+
+class AnalysisResult extends TaskResult{
+    String id;
+    Date ingestTime;
+    List<String> reportFilePaths;
+}
+class TestResult extends TaskResult{}
+class APKReport extends AnalysisResult{
+    String packageName;
+    List<LeakInfo> leakInfoList = new ArrayList<>();
+    ApkSizeReport apkSizeReport;
+    ApkManifest apkManifest;
+    BuildInfo buildInfo;
+}
+class LeakInfo {
+    String keyword;
+    List<String> LeakWordList;
+}
+APKReport -> LeakInfo
+class Task{
+    List<TaskRun> taskRuns;
+    Task transformToTask(TestTaskSpec taskSpec);
+}
+class AnalysisTask extends Task{
+    List<AnalysisConfig> analysisConfigs;
+}
+class AnalysisConfig{
+    String analysisType;
+    Map<String,String> analysisConfig;
+}
+class TestTask extends Task{}
+
+class TaskRun{
+    Result result;
+}
+TaskRun -> TaskResult
+
+TaskResult -> TaskState
+
+Task -> TaskRun
+
+class TestTaskSpec{
+    String taskType
+}
+
+TestTaskSpec --> Task : transformToTask(TestTaskSpec)
+
+AnalysisTask --> AnalysisConfig
+@enduml

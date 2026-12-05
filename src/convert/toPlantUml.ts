@@ -70,15 +70,22 @@ function quoted(label: string): string {
   return `"${ label.replace(/"/g, "'") }"`;
 }
 
+/** Types génériques Mermaid `List~int~` → PlantUML `List<int>`. */
+function plantType(type: string): string {
+  return type.replace(/~([^~]*)~/g, '<$1>');
+}
+
 function memberLine(member: Member): string {
   const classifier = member.classifier !== null
     ? `{${ member.classifier }} `
     : '';
   const visibility = member.visibility ?? '';
-  const type = member.type !== null ? ` : ${ member.type }` : '';
+  const type = member.type !== null
+    ? ` : ${ plantType(member.type) }`
+    : '';
   if (member.kind === 'method') {
     return `${ classifier }${ visibility }${ member.name }(${
-      member.parameters ?? '' })${ type }`;
+      plantType(member.parameters ?? '') })${ type }`;
   }
   return `${ classifier }${ visibility }${ member.name }${ type }`;
 }

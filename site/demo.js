@@ -538,7 +538,7 @@ const PAGE = `
           <button data-exemple="heritage">Héritage (auto)</button>
           <button data-exemple="constructions">Constructions</button>
           <label class="bouton">Fichier local…
-            <input id="fichier-local" type="file" accept=".mmd,.txt" hidden>
+            <input id="fichier-local" type="file" accept=".mmd,.txt,.puml,.plantuml" hidden>
           </label>
           <button id="recharger"
             title="setSource(getSource()) : recharge le document, les références se re-résolvent">Recharger</button>
@@ -875,8 +875,26 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       if (file === undefined) {
         return;
       }
-      currentName = file.name.replace(/\.(mmd|txt)$/, '');
-      editor.setSource({ mermaid: await file.text() });
+      const plantUml = /\.(puml|plantuml)$/i.test(file.name);
+      const text = await file.text();
+      try {
+        const { warnings } = plantUml
+          ? editor.importPlantUml(text)
+          : editor.importMermaid(text);
+        currentName = file.name.replace(/\.(mmd|txt|puml|plantuml)$/i, '');
+        say(`${ file.name } importé`
+          + (warnings.length > 0
+            ? ` — ${ warnings.length } avertissement(s), voir la console`
+            : ''));
+        for (const warning of warnings) {
+          console.warn('[import]', warning.message);
+        }
+      } catch (error) {
+        say(`import refusé : ${ error.message }`, true);
+        return;
+      } finally {
+        event.target.value = '';
+      }
       refreshPanels();
       grid.reload(editor);
     });

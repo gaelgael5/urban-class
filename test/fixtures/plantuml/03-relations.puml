@@ -1,0 +1,17 @@
+@startuml
+Animal <|-- Chien
+Voiture *-- Moteur
+Equipe o-- Joueur
+Client --> Commande
+Service ..> Journal
+Carre ..|> Dessinable
+Pilote -- Voiture
+Config .. Lecteur
+Commande "1" --> "0..*" Ligne : contient
+Moteur --|> Piece
+Roue --* Voiture
+Badge --o Employe
+Client -[#red]-> Panier
+Panier -up-> Boutique
+Facture <.. Commande : cree <
+@enduml

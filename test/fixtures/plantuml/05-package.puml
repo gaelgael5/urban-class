@@ -1,0 +1,12 @@
+@startuml
+package Paiement {
+  class Facture {
+    +Decimal montant
+  }
+  class Reglement
+  ' @r-paiement
+  Facture --> Reglement
+}
+class Client
+Client --> Facture
+@enduml

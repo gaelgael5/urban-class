@@ -123,7 +123,10 @@ describe('vue source', () => {
       { timeout: 3000 }
     ).toBe(true);
     // bandeau d'erreur visible, texte tapé conservé à l'écran
-    expect(element.shadowRoot.textContent).toContain('PARSE_ERROR');
+    // (l'événement part avant le rendu React : attendre le bandeau)
+    await expect.poll(
+      () => element.shadowRoot.textContent, { timeout: 3000 }
+    ).toContain('PARSE_ERROR');
     expect(element.shadowRoot.querySelector('textarea').value)
       .toBe(invalid);
     // le dernier état valide reste la source du composant

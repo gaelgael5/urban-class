@@ -6,6 +6,43 @@ une rupture du contrat est une version majeure).
 
 ## [Non publié]
 
+### Import PlantUML et import Mermaid
+(tickets « Import PlantUML (diagrammes de classes) », la part import
+de « Import et export Mermaid » et l'aller-retour du ticket « Export
+PlantUML » — ajouts mineurs au contrat)
+
+- **`importPlantUml(text)`** (et la fonction pure
+  `fromPlantUml(text)` exportée par le module) : convertit un
+  diagramme de **classes** PlantUML en `classDiagram` Mermaid puis le
+  charge. Couvert : `class` / `abstract class` / `interface` /
+  `enum` / `annotation`, stéréotypes, alias `"Libellé" as Id`,
+  génériques `<T>` → `~T~`, `extends` / `implements` → relations,
+  membres (dont le style Java du monde réel : type de retour devant
+  le nom, `;` finals, `public` / `private static`…, initialiseurs et
+  `throws` retirés avec avertissement), toutes les flèches (couleur
+  et direction retirées), cardinalités et libellés, `package` →
+  `namespace`, notes (y compris blocs `end note`), commentaires
+  `' …` → `%% …` (les identifiants `' @…` d'un export redeviennent
+  des identifiants : l'aller-retour import → export → import redonne
+  le même modèle, testé sur le corpus réel ossie-studio). **Aucune
+  perte silencieuse** : chaque ligne non convertie produit un
+  avertissement `PLANTUML_UNSUPPORTED` (ligne, motif), aussi émis en
+  `urban-class-error`. Un PlantUML d'un autre genre (séquence,
+  entité-relation) est refusé (`UNSUPPORTED_DIAGRAM`), un texte cassé
+  aussi (`PLANTUML_PARSE_ERROR`) — sans toucher au diagramme courant.
+  Tableau de correspondance dans le README.
+- **`importMermaid(text)`** : remplace le document par un Mermaid
+  venu d'ailleurs — identifiants attribués tout de suite, annexe
+  vide, historique remis à zéro, `urban-class-change` émis (le
+  document importé est à sauvegarder) ; les lignes conservées mais
+  non éditables au dessin sont listées dans les avertissements. Un
+  texte illisible lève `PARSE_ERROR` / `UNSUPPORTED_DIAGRAM` sans
+  remplacer le diagramme courant.
+- Démo : « Fichier local… » accepte désormais `.puml` / `.plantuml`
+  (converti par `importPlantUml`) en plus de `.mmd` / `.txt`
+  (désormais chargés par `importMermaid`) ; les avertissements
+  s'affichent dans le bandeau de messages.
+
 ### Exports au standard urban-* : Mermaid, PlantUML, SVG, PNG
 (tickets « Exports au standard des composants urban-* », « Export
 SVG », « Export PlantUML » et la part export de « Import et export

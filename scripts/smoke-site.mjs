@@ -491,6 +491,36 @@ server.listen(0, async () => {
     check('PlantUML refusé sur un erDiagram (EXPORT_GENRE_UNKNOWN)',
       exports_.refused === 'EXPORT_GENRE_UNKNOWN');
 
+    // import PlantUML : « Fichier local… » accepte un .puml, le
+    // convertit (importPlantUml) et remplace le diagramme chargé
+    await page.setInputFiles('#fichier-local', {
+      name: 'facturation.puml',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(`@startuml
+interface Payable {
+  +total() : Decimal
+}
+class Facture implements Payable {
+  +Decimal montant
+}
+skinparam handwritten true
+Facture --> Client : adressée à
+@enduml
+`)
+    });
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('classDiagram'));
+    const importedMermaid = await textOf('source-mermaid');
+    check('« Fichier local… » importe un .puml (importPlantUml)',
+      importedMermaid.includes('<<interface>>')
+      && importedMermaid.includes('Facture ..|> Payable')
+      && importedMermaid.includes('Facture --> Client : adressée à'));
+    check('l’import signale ce qui n’est pas converti (skinparam)',
+      (await textOf('messages')).includes('1 avertissement'));
+    check('le modèle repasse au genre class',
+      (await textOf('modele')).includes('"genre": "class"'));
+
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {
       console.log('   erreurs :', pageErrors.slice(0, 3).join(' // '));

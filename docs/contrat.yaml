@@ -186,8 +186,8 @@ methodes:
   "remove(ids)": "retirer une boîte retire ses relations"
   "moveTo(id, { x, y })": "position d'une boîte ou d'une note, aimantée sur grid"
   "autoLayout(ids?)": "replace automatiquement toutes les boîtes (ou celles données) et écrit leurs positions ; une seule action annulable"
-  "importMermaid(text)": "→ { warnings }"
-  "importPlantUml(text)": "→ { warnings } — diagramme de classes PlantUML → classDiagram"
+  "importMermaid(text)": "→ { warnings } — remplace le document (annexe vide, identifiants attribués tout de suite, historique remis à zéro, un change émis) ; texte illisible : PARSE_ERROR ou UNSUPPORTED_DIAGRAM levée, document courant intact"
+  "importPlantUml(text)": "→ { warnings } — diagramme de classes PlantUML → classDiagram puis importMermaid ; avertissements PLANTUML_UNSUPPORTED (ligne, motif) aussi émis en urban-class-error ; autre genre PlantUML (séquence, entité-relation…) : UNSUPPORTED_DIAGRAM levée, document courant intact"
   "exportMermaid({ withIds })": "→ string, lisible par Mermaid 11 (withIds par défaut : true)"
   "exportPlantUml()": "→ string — genre class seulement ; genre er : UNSUPPORTED_DIAGRAM ; identifiants en commentaires ' @…"
   "exportSvg()": "→ Promise<string> — SVG autonome au thème actif, à 100 %, polices génériques garanties"
@@ -278,7 +278,7 @@ import_export:
   principe: le Mermaid reste le seul format stocké ; PlantUML et SVG sont des conversions
   fonctions_pures: "fromPlantUml(text), toPlantUml(mermaid), toSvg(mermaid, extend?), exportDocument({ mermaid, extend? }, request, options?) exportées par le module, sans élément"
   mermaid: "compatible Mermaid 11 (version vérifiée en test) ; un texte chargé tel quel est réécrit sans perte"
-  import_plantuml: "diagrammes de classes : class / abstract / interface / enum, membres, relations et cardinalités, packages (→ namespace), notes ; chaque construction non convertie produit un avertissement"
+  import_plantuml: "diagrammes de classes : class / abstract / interface / enum / annotation, stéréotypes, alias, génériques, extends / implements (→ relations), membres (y compris style Java : type devant le nom, « ; » finals), relations et cardinalités, packages (→ namespace), notes ; chaque construction non convertie produit un avertissement PLANTUML_UNSUPPORTED (ligne, motif) — jamais de perte silencieuse ; le tableau de correspondance est dans le README"
   export_svg: même rendu que le composant, sans interactivité, styles intégrés
   standard:
     version: "1"
