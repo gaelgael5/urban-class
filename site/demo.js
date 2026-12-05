@@ -553,7 +553,12 @@ const PAGE = `
           <span class="sep">Télécharger :</span>
           <button id="dl-mmd">.mmd</button>
           <button id="dl-yaml">.extend.yaml</button>
-          <button id="dl-svg" title="exportSvg()">.svg</button>
+          <button id="dl-puml"
+            title="exportDiagram({ format: 'plantuml' }) — classes seulement">.puml</button>
+          <button id="dl-svg"
+            title="exportDiagram({ format: 'svg' })">.svg</button>
+          <button id="dl-png"
+            title="exportDiagram({ format: 'png' }) — PNG ×2">.png</button>
         </div>
         <p class="aide">Les positions des boîtes vivent dans l'annexe
           <code>.extend.yaml</code>, jamais dans le Mermaid : une boîte
@@ -917,10 +922,27 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     download(currentName + '.extend.yaml',
       extendToYaml(editor.getSource().extend), 'text/yaml');
   });
-  document.getElementById('dl-svg').addEventListener('click', async () => {
-    download(currentName + '.svg',
-      await editor.exportSvg(), 'image/svg+xml');
-  });
+  // standard d'export urban-* : exportDiagram({ format }) rend le
+  // contenu (texte ou octets), le nom de fichier et le type MIME ;
+  // chaque avertissement porte un code stable
+  const downloadExport = async (format) => {
+    try {
+      const result = await editor.exportDiagram({ format });
+      for (const warning of result.warnings) {
+        say(`${ warning.code } : ${ warning.message }`, true);
+      }
+      download(currentName + '.' + result.filename.split('.').pop(),
+        result.content, result.mediaType);
+    } catch (error) {
+      say(`${ error.code ?? error.name } : ${ error.message }`, true);
+    }
+  };
+  document.getElementById('dl-puml').addEventListener('click',
+    () => downloadExport('plantuml'));
+  document.getElementById('dl-svg').addEventListener('click',
+    () => downloadExport('svg'));
+  document.getElementById('dl-png').addEventListener('click',
+    () => downloadExport('png'));
 
   const showTab = (name) => {
     for (const other of app.querySelectorAll('[data-onglet]')) {

@@ -489,6 +489,19 @@ export class UrbanClassDocument {
     return this.#parsed.trailingNewline || text === '' ? text + '\n' : text;
   }
 
+  /** Le Mermaid pour un autre outil (contrat : exportMermaid) :
+   * `withIds: false` retire les commentaires d'identifiants
+   * `%% @…` ; le reste est le texte exact du document. */
+  exportMermaid(withIds: boolean): string {
+    const text = this.getMermaid();
+    if (withIds) {
+      return text;
+    }
+    const kept = text.split('\n')
+      .filter((line) => !/^\s*%%\s*@/.test(line));
+    return kept.join('\n');
+  }
+
   /** L'annexe, positions mémorisées comprises une fois le document
    * touché (une copie). */
   getExtend(): ClassExtend {

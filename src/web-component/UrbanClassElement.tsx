@@ -20,11 +20,22 @@ import {
   type SchemaResolverDelegate,
   type ZoomMode
 } from '../contract/types.ts';
+import type {
+  ExportCapabilities,
+  ExportRequest,
+  ExportResult
+} from '../contract/exportTypes.ts';
+import { plantUmlOfModel } from '../convert/toPlantUml.ts';
+import { documentPositions, svgDrawing } from '../convert/toSvg.ts';
 import {
   ERROR_EVENT,
   UrbanClassError,
   type ErrorDetail
 } from '../errors.ts';
+import { exportCapabilities } from '../export/capabilities.ts';
+import {
+  runExport, type ExportSource
+} from '../export/exportDiagram.ts';
 import { UrbanClassDocument } from '../model/document.ts';
 import { normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
@@ -273,7 +284,7 @@ const STYLE = `
 `;
 
 interface SourceError {
-  code: string;
+  code: 'PARSE_ERROR' | 'UNSUPPORTED_DIAGRAM';
   message: string;
   line?: number;
 }
@@ -2547,7 +2558,8 @@ export class UrbanClassElement extends HTMLElement {
   // Export
   // -------------------------------------------------------------------
 
-  /** SVG autonome du dessin, à 100 % (vignette). */
+  /** SVG autonome du dessin, à 100 % (vignette : thème actif, repère
+   * des lignes non interprétées compris). */
   async getDiagramSvg(): Promise<string> {
     const layout = this.#layoutNow();
     const model = this.#doc?.getModel() ?? null;
@@ -2559,9 +2571,73 @@ export class UrbanClassElement extends HTMLElement {
       model, layout, resolvedPalette(this), this.#unknownCount());
   }
 
-  /** SVG autonome (contrat : exportSvg). */
+  /** SVG autonome au thème actif, à 100 % (contrat : exportSvg) —
+   * polices génériques garanties, sans repères d'édition ; sans le
+   * cadre ni le thème par défaut de l'export standard (standard, §7 :
+   * comportement distinct de exportDiagram). */
   async exportSvg(): Promise<string> {
-    return this.getDiagramSvg();
+    const doc = this.#doc;
+    if (doc === null) {
+      throw new UrbanClassError(
+        'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+    return svgDrawing(doc.getModel(), documentPositions(doc),
+      resolvedPalette(this)).svg;
+  }
+
+  /** Le Mermaid pour un autre outil (contrat : exportMermaid) :
+   * `withIds: false` retire les commentaires d'identifiants `%% @…`. */
+  exportMermaid(options: { withIds?: boolean } = {}): string {
+    const doc = this.#doc;
+    if (doc === null) {
+      throw new UrbanClassError(
+        'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+    return doc.exportMermaid(options.withIds ?? true);
+  }
+
+  /** PlantUML du diagramme (contrat : exportPlantUml) — genre class
+   * seulement ; genre er ou aucun document : UNSUPPORTED_DIAGRAM. */
+  exportPlantUml(): string {
+    const doc = this.#doc;
+    if (doc === null) {
+      throw new UrbanClassError(
+        'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+    return plantUmlOfModel(doc.getModel(), doc.getMermaid());
+  }
+
+  /** Ce que le composant sait exporter (standard d'export urban-*,
+   * version 1) : statique — même réponse avant tout chargement, et
+   * identique au fichier jumeau export-capabilities.json du paquet. */
+  getExportCapabilities(): Promise<ExportCapabilities> {
+    return Promise.resolve(exportCapabilities(__URBAN_CLASS_VERSION__));
+  }
+
+  /** Export selon le standard urban-* (contrat :
+   * import_export.standard) : produit du modèle, jamais du dessin
+   * affiché — même résultat élément attaché ou non. */
+  exportDiagram(request: ExportRequest): Promise<ExportResult> {
+    return runExport(this.#exportSource(), request, {
+      palette: resolvedPalette(this)
+    });
+  }
+
+  /** La source de l'export standard : le document, ou pourquoi il
+   * n'y en a pas. */
+  #exportSource(): ExportSource {
+    if (this.#doc !== null) {
+      return { kind: 'document', doc: this.#doc };
+    }
+    if (this.#hasSource && this.#sourceError !== null) {
+      return {
+        kind: 'invalid',
+        error: new UrbanClassError(
+          this.#sourceError.code, this.#sourceError.message,
+          { line: this.#sourceError.line })
+      };
+    }
+    return { kind: 'none' };
   }
 
   // -------------------------------------------------------------------

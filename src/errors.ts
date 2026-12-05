@@ -5,6 +5,8 @@
  * ne font pas partie du contrat.
  */
 
+import type { ExportErrorCode } from './contract/exportTypes.ts';
+
 /** Événement émis à chaque erreur ou avertissement. */
 export const ERROR_EVENT = 'urban-class-error';
 
@@ -64,5 +66,33 @@ export class UrbanClassError extends Error {
     this.code = code;
     this.line = options.line;
     this.id = options.id;
+  }
+}
+
+/**
+ * Erreur du standard d'export urban-* (contrat :
+ * import_export.standard) : rejet des promesses de exportDiagram et
+ * exportDocument, avec un code stable du standard. Les hôtes testent
+ * `err.name === 'ExportError'` ou `err.code`, pas `instanceof` (la
+ * classe peut venir d'un autre paquet).
+ */
+export class ExportError extends Error {
+  readonly code: ExportErrorCode;
+  /** Ce qui a été demandé et, pour une valeur inconnue, ce qui était
+   * accepté. */
+  readonly detail?: { requested?: string; accepted?: string[] };
+
+  constructor(
+    code: ExportErrorCode,
+    message: string,
+    detail?: { requested?: string; accepted?: string[] },
+    options?: { cause?: unknown }
+  ) {
+    super(message, options);
+    this.name = 'ExportError';
+    this.code = code;
+    if (detail !== undefined) {
+      this.detail = detail;
+    }
   }
 }

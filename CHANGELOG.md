@@ -4,6 +4,50 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Exports au standard urban-* : Mermaid, PlantUML, SVG, PNG
+(tickets « Exports au standard des composants urban-* », « Export
+SVG », « Export PlantUML » et la part export de « Import et export
+Mermaid » — ajouts mineurs au contrat)
+
+- **`getExportCapabilities()`** : ce que le composant sait exporter
+  (standard d'export urban-*, version 1). Statique — répond avant
+  tout chargement, élément jamais attaché compris — et identique au
+  fichier `export-capabilities.json` livré dans le paquet Python
+  (servi par `urban_class.mount`), pour qu'un serveur annonce les
+  formats sans navigateur.
+- **`exportDiagram({ format, genre?, version?, options? })`** : les
+  quatre formats `svg`, `png` (octets, `scale` 1–4, défaut 2),
+  `mermaid` (genre du document, option `withIds`) et `plantuml`
+  (diagrammes de classes seulement). Produit du modèle, jamais du
+  dessin affiché : élément caché, hors écran ou jamais attaché,
+  mêmes octets. Valeur inconnue refusée (`ExportError`, codes
+  `EXPORT_*`), jamais remplacée par le défaut ; compteurs
+  `{ exported, skipped }` par catégorie et avertissements à codes
+  stables ; aucun effet de bord sur le document.
+- **`exportMermaid({ withIds })`** (défaut `true`) : le Mermaid du
+  document pour un autre outil ; `withIds: false` retire les
+  commentaires d'identifiants `%% @…`. Chaque fixture des deux
+  genres, exportée avec et sans identifiants, est acceptée par le
+  vrai Mermaid 11 (version épinglée en test).
+- **`exportPlantUml()`** : le diagramme de classes en PlantUML —
+  mêmes flèches, cardinalités, `package` par namespace, `interface` /
+  `abstract class` / `enum` / stéréotypes, membres, notes ;
+  identifiants gardés en commentaires `' @…` ; lignes non comprises
+  gardées en commentaire, jamais perdues en silence. Genre
+  entité-relation : `UNSUPPORTED_DIAGRAM`.
+- **`exportSvg()`** affine son rendu : SVG 1.1 autonome au thème
+  actif, familles de police toujours terminées par une générique,
+  sans poignées ni repères d'édition.
+- **Fonctions pures** exportées par le module, sans élément dans la
+  page : `toPlantUml(mermaid)`, `toSvg(mermaid, extend?)` (positions
+  de l'annexe respectées) et `exportDocument(input, request,
+  options?)` (mêmes résultats et erreurs que `exportDiagram`).
+- Site de démonstration : boutons **.puml**, **.svg** et **.png**
+  (via `exportDiagram`), avertissements et refus affichés avec leur
+  code.
+
 ## [0.2.0] — 2026-12-05
 
 ### Réorganiser tout le diagramme ou une sélection

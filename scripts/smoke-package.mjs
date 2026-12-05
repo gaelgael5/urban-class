@@ -32,8 +32,11 @@ const PAGE = `<!doctype html>
 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.map': 'application/json'
+  '.map': 'application/json', '.json': 'application/json'
 };
+
+const packageVersion = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const server = http.createServer((request, response) => {
   const url = decodeURIComponent(request.url.split('?')[0]);
@@ -106,6 +109,26 @@ server.listen(0, async () => {
         (document.querySelector('urban-class')
           ?.shadowRoot?.textContent ?? '').includes('urban-class'));
       check('le texte d’attente s’affiche dans le Shadow DOM', true);
+
+      // standard d'export : le fichier jumeau servi par le paquet est
+      // identique à getExportCapabilities(), même sur un élément
+      // jamais attaché à la page
+      const capabilities = await page.evaluate(async () => {
+        const served = await (await fetch('/export-capabilities.json'))
+          .json();
+        const detached = document.createElement('urban-class');
+        const method = await detached.getExportCapabilities();
+        return {
+          same: JSON.stringify(served) === JSON.stringify(method),
+          name: method?.component?.name,
+          version: method?.component?.version
+        };
+      });
+      check('export-capabilities.json identique à getExportCapabilities()'
+        + ' (élément jamais attaché)',
+      capabilities.same && capabilities.name === 'urban-class');
+      check('la version des capacités est celle du paquet',
+        capabilities.version === packageVersion);
     } else {
       check('le texte d’attente s’affiche dans le Shadow DOM', false);
     }

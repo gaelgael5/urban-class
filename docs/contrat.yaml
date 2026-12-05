@@ -188,9 +188,11 @@ methodes:
   "autoLayout(ids?)": "replace automatiquement toutes les boîtes (ou celles données) et écrit leurs positions ; une seule action annulable"
   "importMermaid(text)": "→ { warnings }"
   "importPlantUml(text)": "→ { warnings } — diagramme de classes PlantUML → classDiagram"
-  "exportMermaid({ withIds })": "→ string, lisible par Mermaid 11"
-  "exportPlantUml()": "→ string — genre class seulement ; genre er : UNSUPPORTED_DIAGRAM"
-  "exportSvg()": "→ Promise<string> — SVG autonome, à 100 %"
+  "exportMermaid({ withIds })": "→ string, lisible par Mermaid 11 (withIds par défaut : true)"
+  "exportPlantUml()": "→ string — genre class seulement ; genre er : UNSUPPORTED_DIAGRAM ; identifiants en commentaires ' @…"
+  "exportSvg()": "→ Promise<string> — SVG autonome au thème actif, à 100 %, polices génériques garanties"
+  "getExportCapabilities()": "→ Promise<ExportCapabilities> — standard d'export urban-* v1 ; statique (répond avant tout chargement, élément jamais attaché compris), identique au fichier export-capabilities.json du paquet"
+  "exportDiagram(request)": "→ Promise<ExportResult> — standard d'export urban-* v1 ; produit du modèle, jamais du dessin affiché ; rejette une ExportError (codes EXPORT_*)"
   "zoomIn() / zoomOut() / zoomTo(level) / fit(mode)": "comme urban-sequence"
   "undo() / redo()": "comme urban-sequence"
 
@@ -274,10 +276,22 @@ rendu:
 # ---------------------------------------------------------------------------
 import_export:
   principe: le Mermaid reste le seul format stocké ; PlantUML et SVG sont des conversions
-  fonctions_pures: "fromPlantUml(text), toPlantUml(mermaid), toSvg(mermaid, extend?) exportées par le module, sans élément"
+  fonctions_pures: "fromPlantUml(text), toPlantUml(mermaid), toSvg(mermaid, extend?), exportDocument({ mermaid, extend? }, request, options?) exportées par le module, sans élément"
   mermaid: "compatible Mermaid 11 (version vérifiée en test) ; un texte chargé tel quel est réécrit sans perte"
   import_plantuml: "diagrammes de classes : class / abstract / interface / enum, membres, relations et cardinalités, packages (→ namespace), notes ; chaque construction non convertie produit un avertissement"
   export_svg: même rendu que le composant, sans interactivité, styles intégrés
+  standard:
+    version: "1"
+    methodes: "getExportCapabilities() et exportDiagram({ format, genre?, version?, options? }) ; types Export* et classe ExportError exportés par le module"
+    formats:
+      svg: "image/svg+xml, genre diagram (les deux genres dessinés), SVG 1.1 ; options margin (défaut 20, max 200), background (défaut #ffffff, « transparent » permis), theme (light | current)"
+      png: "image/png, genre diagram, octets Uint8Array ; options scale (défaut 2, bornes 1–4), margin, background, theme ; rastérisation hors écran, mêmes octets d'un appel à l'autre"
+      mermaid: "text/plain (.mmd), genres classDiagram | erDiagram — le genre effectif est celui du document chargé, un autre est refusé ; version 11 ; option withIds (défaut false)"
+      plantuml: "text/plain (.puml), genre class seulement (erDiagram refusé : EXPORT_GENRE_UNKNOWN), 1.2023+ ; option withIds (défaut false) ; lignes non comprises gardées en commentaire et signalées (EXPORT_LINE_SKIPPED)"
+    erreurs: "EXPORT_FORMAT_UNKNOWN, EXPORT_GENRE_UNKNOWN, EXPORT_VERSION_UNKNOWN, EXPORT_OPTION_INVALID, EXPORT_VIEW_UNKNOWN (jamais rendu : portée document), EXPORT_NO_DOCUMENT, EXPORT_FAILED ; valeur inconnue refusée, jamais remplacée par le défaut"
+    resultat: "{ format, genre, version, mediaType, filename (class.* ou er.* selon le genre), content, counts { exported, skipped } par catégorie (box, member, relation, note, line), warnings à codes stables } ; document vide : fichier valide + EXPORT_EMPTY"
+    capacites_fichier: "export-capabilities.json livré dans le paquet Python (urban_class.mount le sert), identique octet pour octet à getExportCapabilities()"
+    independance: "l'export est produit du modèle : élément jamais attaché, display:none ou hors écran rendent le même fichier ; aucun effet de bord sur le document"
 
 hors_perimetre:
   - réécriture Mermaid en Python

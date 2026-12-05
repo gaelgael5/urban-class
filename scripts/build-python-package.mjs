@@ -41,6 +41,12 @@ cpSync(
   join(ROOT, 'dist/urban-class.css'),
   join(staticDir, 'urban-class.css'));
 
+// capacités d'export (standard urban-*) : fichier jumeau, identique à
+// getExportCapabilities() (même source, écrite par vite.config.js)
+cpSync(
+  join(ROOT, 'dist/export-capabilities.json'),
+  join(staticDir, 'export-capabilities.json'));
+
 // TypeScript types of the contract, for the host front
 cpSync(join(ROOT, 'dist/types'), join(staticDir, 'types'), { recursive: true });
 
