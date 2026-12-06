@@ -768,6 +768,37 @@ describe('tracé de relation (contrat : urban-class-connect,'
     expect(element.getSelection()[0].kind).toBe('relation');
   });
 
+  it('pendant le tracé le curseur est une croix ; au survol d’une'
+    + ' boîte cible il montre que le dépôt est possible', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    const scroller = scrollerOf(element);
+    pointer('pointerdown', handleOf(element, 'Commande'));
+    // dans le vide : croix, pas de cible signalée
+    const rect = element.shadowRoot
+      .querySelector('.urban-class-content').getBoundingClientRect();
+    const vide = { clientX: rect.left - 10, clientY: rect.top + 5 };
+    pointer('pointermove', scroller, vide);
+    await expect.poll(() => scroller.classList
+      .contains('urban-class-connecting')).toBe(true);
+    expect(scroller.classList.contains('urban-class-connect-target'))
+      .toBe(false);
+    expect(getComputedStyle(scroller).cursor).toBe('crosshair');
+    // sur une boîte : la cible est signalée par le curseur
+    const target = element.shadowRoot
+      .querySelector('[data-item-id="Client"]');
+    pointer('pointermove', target, { clientX: 60, clientY: 60 });
+    await expect.poll(() => scroller.classList
+      .contains('urban-class-connect-target')).toBe(true);
+    expect(getComputedStyle(target).cursor).toBe('alias');
+    // relâché dans le vide : curseur normal, rien n'est inséré
+    const before = element.getModel().relations.length;
+    pointer('pointerup', scroller, vide);
+    await expect.poll(() => scroller.classList
+      .contains('urban-class-connecting')).toBe(false);
+    expect(element.getModel().relations).toHaveLength(before);
+  });
+
   it('réflexif : une boîte vers elle-même', async () => {
     const element = mount();
     await ready(element, { mermaid: MERMAID });

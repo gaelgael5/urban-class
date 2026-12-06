@@ -6,6 +6,14 @@ une rupture du contrat est une version majeure).
 
 ## [Non publié]
 
+### Tracé de lien : le curseur signale la cible
+
+- Pendant le tracé d'une relation (poignée, Alt + appui ou outil
+  « Relation »), le curseur est une croix ; quand le pointeur arrive
+  sur une boîte cible, il change (curseur « lien ») pour montrer que
+  le dépôt est possible. Contrat précisé
+  (`comportements.trace.geste`).
+
 ### Pousser contre le bord haut ou gauche ne bloque plus
 
 - Déplacer une boîte au-delà du bord haut ou gauche de la surface ne

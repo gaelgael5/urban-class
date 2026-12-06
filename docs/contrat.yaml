@@ -252,7 +252,7 @@ comportements:
     hors_zone: "une boîte peut être déposée hors de la zone visible (la zone s'agrandit, rien n'est rogné) ; une position négative est acceptée dans l'annexe, sans réécrire les autres positions ; à l'affichage, tout le dessin glisse d'autant du côté opposé : rien ne bloque contre le bord haut ou gauche, pousser encore pousse le reste du diagramme"
     readonly: pas de déplacement
   trace:
-    geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien"
+    geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien ; pendant le tracé le curseur est une croix et, au survol d'une boîte cible, il change pour montrer que le dépôt est possible"
   membres: "double-clic sur une ligne de membre : édition sur place du texte de la ligne en syntaxe Mermaid (ex. « +String nom », « string id PK ») ; Entrée valide, Échap annule ; un bouton + en bas de la boîte sélectionnée ajoute une ligne ; Suppr sur un membre sélectionné le retire"
   placement_auto: "graphe en couches ; héritage et réalisation orientés vers le haut (genre class) ; sans chevauchement ; déterministe : le même texte donne les mêmes positions"
   reorganiser: "un bouton « Réorganiser » dans la barre replace tout le diagramme, ou la sélection si elle n'est pas vide, par autoLayout (même moteur que le placement automatique) ; inactif en lecture seule"

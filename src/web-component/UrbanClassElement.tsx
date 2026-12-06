@@ -359,6 +359,16 @@ const STYLE = `
   overflow: visible;
   pointer-events: none;
 }
+/* tracé de relation en cours : croix ; au survol d'une boîte cible,
+   le curseur montre que le lien peut s'y déposer */
+.urban-class-scroll.urban-class-connecting,
+.urban-class-scroll.urban-class-connecting * {
+  cursor: crosshair;
+}
+.urban-class-scroll.urban-class-connect-target,
+.urban-class-scroll.urban-class-connect-target * {
+  cursor: alias;
+}
 .urban-class-diagram g[data-selected] > rect {
   stroke: var(--uc-accent);
   stroke-width: 2;
@@ -416,6 +426,9 @@ interface ConnectView {
   y1: number;
   x2: number;
   y2: number;
+  /** true : une boîte cible est sous le pointeur (le curseur le
+   * montre). */
+  over: boolean;
 }
 
 /** Panneau des outils d'objet (itemTools) déplié par le chevron,
@@ -984,7 +997,10 @@ function View({
         </div>
       )}
       <div
-        className="urban-class-scroll"
+        className={'urban-class-scroll'
+          + (state.connect !== null ? ' urban-class-connecting' : '')
+          + (state.connect?.over === true
+            ? ' urban-class-connect-target' : '')}
         tabIndex={0}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
@@ -1227,6 +1243,8 @@ export class UrbanClassElement extends HTMLElement {
     start: Position;
     at: Position;
     moved: boolean;
+    /** La boîte sous le pointeur (cible possible), sinon null. */
+    over: string | null;
     /** true : tracé démarré par l'outil « Relation » armé. */
     armed?: boolean;
   } | null = null;
@@ -2152,9 +2170,29 @@ export class UrbanClassElement extends HTMLElement {
     }
     this.#connect = {
       from, pointerId: event.pointerId, start: at, at, moved: false,
-      armed
+      over: null, armed
     };
     this.#render();
+  }
+
+  /** La boîte cible sous le pointeur pendant un tracé : l'élément
+   * visé directement ou, la capture ramenant tous les événements sur
+   * le conteneur, celui sous les coordonnées écran. */
+  #connectTarget(
+    event: { clientX: number; clientY: number; target: EventTarget }
+  ): string | null {
+    const target = event.target as Element;
+    let hit = target.closest?.('.uc-handle, [data-item-id]') ?? null;
+    if (hit === null) {
+      const under = this.shadowRoot
+        ?.elementFromPoint(event.clientX, event.clientY) ?? null;
+      hit = under?.closest?.('.uc-handle, [data-item-id]') ?? null;
+    }
+    const id = hit === null
+      ? null
+      : hit.getAttribute('data-connect-from')
+        ?? hit.getAttribute('data-item-id');
+    return id === null ? null : this.#boxOf(id);
   }
 
   #connectMove(event: React.PointerEvent): void {
@@ -2168,6 +2206,8 @@ export class UrbanClassElement extends HTMLElement {
     }
     connect.at = at;
     connect.moved = true;
+    // le curseur montre quand une cible est sous le pointeur
+    connect.over = this.#connectTarget(event);
     this.#render();
   }
 
@@ -2180,20 +2220,7 @@ export class UrbanClassElement extends HTMLElement {
     }
     this.#connect = null;
     this.#suppressClick = true;
-    // cible : l'élément sous le pointeur (la capture ramène tous les
-    // événements sur le conteneur) ou, à défaut, la cible directe
-    const target = event.target as Element;
-    let hit = target.closest?.('.uc-handle, [data-item-id]') ?? null;
-    if (hit === null) {
-      const under = this.shadowRoot
-        ?.elementFromPoint(event.clientX, event.clientY) ?? null;
-      hit = under?.closest?.('.uc-handle, [data-item-id]') ?? null;
-    }
-    const id = hit === null
-      ? null
-      : hit.getAttribute('data-connect-from')
-        ?? hit.getAttribute('data-item-id');
-    const to = id === null ? null : this.#boxOf(id);
+    const to = this.#connectTarget(event);
     if (connect.armed === true) {
       this.#armed = null;
     }
@@ -2611,7 +2638,8 @@ export class UrbanClassElement extends HTMLElement {
       x1: connect.start.x * zoom,
       y1: connect.start.y * zoom,
       x2: connect.at.x * zoom,
-      y2: connect.at.y * zoom
+      y2: connect.at.y * zoom,
+      over: connect.over !== null
     };
   }
 
