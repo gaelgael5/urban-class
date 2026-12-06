@@ -41,6 +41,17 @@ une rupture du contrat est une version majeure).
   d'un membre** (`visibility`, `name`, `type`, `parameters`,
   `classifier` ; attribut er : `type`, `name`, `keys`, `comment`).
 
+### search() et select() par identifiant
+
+- **`search(text)`** → `[{ id, label }]` : recherche par sous-chaîne,
+  insensible à la casse et aux accents, dans l'identifiant et le
+  libellé de chaque élément sélectionnable (boîte, membre, relation,
+  note) ; `id` est l'identifiant que `select` et `update` prennent ;
+  ne modifie ni le document ni la sélection.
+- **`select('Client')`** : `select` accepte désormais un identifiant
+  seul, en plus d'une liste. La démo a un champ « Rechercher… » qui
+  enchaîne les deux.
+
 ### fit() : tout voir, recentré
 
 - **`fit(mode?)`** : `mode` devient facultatif (`all` par défaut).

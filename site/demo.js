@@ -544,6 +544,10 @@ const PAGE = `
             title="setSource(getSource()) : recharge le document, les références se re-résolvent">Recharger</button>
           <button id="recentrer"
             title="fit() : ajuste le zoom pour tout voir et recentre le dessin">Recentrer</button>
+          <input id="recherche" type="search" list="recherche-resultats"
+            placeholder="Rechercher…"
+            title="search(texte) → [{ id, label }] ; choisir un résultat appelle select(id)">
+          <datalist id="recherche-resultats"></datalist>
         </div>
         <div class="actions">
           <label title="Sans preventDefault() sur urban-class-select : la petite fenêtre de propriétés du composant s'affiche au clic (description Markdown comprise). Décochée, la page annule l'événement et montre sa propre grille (chemin Ossie).">
@@ -841,6 +845,27 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   document.getElementById('recentrer').addEventListener('click', () => {
     editor.fit();
     say('fit() : zoom ajusté, dessin recentré');
+  });
+
+  // Recherche par nom : search(texte) alimente la liste (id +
+  // libellé) ; choisir un résultat appelle select(id).
+  const rechercheInput = document.getElementById('recherche');
+  const rechercheListe = document.getElementById('recherche-resultats');
+  rechercheInput.addEventListener('input', () => {
+    const resultats = editor.search(rechercheInput.value);
+    rechercheListe.replaceChildren(
+      ...resultats.slice(0, 20).map((resultat) => {
+        const option = document.createElement('option');
+        option.value = resultat.id;
+        option.label = resultat.label;
+        return option;
+      }));
+    const exact = resultats.find(
+      (resultat) => resultat.id === rechercheInput.value);
+    if (exact) {
+      editor.select(exact.id);
+      say(`select('${ exact.id }') : « ${ exact.label } » sélectionné`);
+    }
   });
 
   editor.addEventListener('urban-class-change', refreshPanels);

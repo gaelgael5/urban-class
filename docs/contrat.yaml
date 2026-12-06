@@ -174,7 +174,8 @@ methodes:
   "getSource()": "→ { mermaid, extend } — réécriture sans perte (commentaires, ordre, lignes inconnues), positions comprises"
   "getModel()": "→ voir modele.Modele"
   "getDiagramSvg()": "→ Promise<string>, pour une vignette"
-  "select(ids)": ""
+  "select(ids)": "sélection programmatique : surligne sans émettre urban-class-select ; une liste d'identifiants, ou un identifiant seul (select('Client')) ; identifiant inconnu → UNKNOWN_ID"
+  "search(text)": "→ [{ id, label }] — recherche par sous-chaîne, insensible à la casse et aux accents, dans l'identifiant et le libellé de chaque élément sélectionnable ; label : libellé de la boîte, nom du membre, libellé de la relation (sinon « from → to »), texte de la note ; id est l'identifiant que select/update prennent ; ordre du document ; ne modifie ni le document ni la sélection"
   "getSelection()": "→ [Item]"
   # édition (toutes émettent urban-class-change ; en structure=host, seules moveTo et autoLayout s'appliquent, les autres émettent urban-class-request)
   "update(id, patch)": "modifie un item (champs du modèle et/ou extend) ; patch.id sur une boîte la renomme — toutes les lignes qui la citent (relations, notes, membres, annotations) sont réécrites et ses entrées d'annexe suivent (nom pris → DUPLICATE_ID, invalide → INVALID_NAME, ligne non comprise par le parseur citant le nom → RENAME_BLOCKED)"

@@ -3277,16 +3277,55 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
-  select(ids: string[]): void {
+  /** Sélection programmatique (contrat : select) : une liste
+   * d'identifiants ou un identifiant seul ; surligne sans émettre
+   * urban-class-select. */
+  select(ids: string | string[]): void {
+    const list = typeof ids === 'string' ? [ ids ] : ids;
     const known = new Set(this.#itemsNow().map((item) => item.id));
-    for (const id of ids) {
+    for (const id of list) {
       if (!known.has(id)) {
         throw new UrbanClassError(
           'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
       }
     }
     // programmatique : surligne sans émettre urban-class-select
-    this.#setSelection(ids, { emit: false });
+    this.#setSelection(list, { emit: false });
+  }
+
+  /** Recherche par nom (contrat : search) : sous-chaîne insensible à
+   * la casse et aux accents, dans l'identifiant et le libellé de
+   * chaque élément sélectionnable ; ne modifie ni le document ni la
+   * sélection. */
+  search(text: string): Array<{ id: string; label: string }> {
+    const fold = (value: string): string => value
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase();
+    const needle = fold(text.trim());
+    if (needle === '') {
+      return [];
+    }
+    const labelOf = (item: Item): string => {
+      switch (item.kind) {
+        case 'class':
+        case 'entity':
+          return item.label;
+        case 'attribute':
+        case 'method':
+          return item.name;
+        case 'relation':
+          return item.label !== ''
+            ? item.label
+            : `${ item.from } → ${ item.to }`;
+        case 'note':
+          return item.text;
+      }
+    };
+    return this.#itemsNow()
+      .map((item) => ({ id: item.id, label: labelOf(item) }))
+      .filter((entry) => fold(entry.id).includes(needle)
+        || fold(entry.label).includes(needle));
   }
 
   /** Clic dans le dessin : id de l'élément le plus proche, ou null
