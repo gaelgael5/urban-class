@@ -542,8 +542,14 @@ const PAGE = `
           </label>
           <button id="recharger"
             title="setSource(getSource()) : recharge le document, les références se re-résolvent">Recharger</button>
+          <button id="recentrer"
+            title="fit() : ajuste le zoom pour tout voir et recentre le dessin">Recentrer</button>
         </div>
         <div class="actions">
+          <label title="Sans preventDefault() sur urban-class-select : la petite fenêtre de propriétés du composant s'affiche au clic (description Markdown comprise). Décochée, la page annule l'événement et montre sa propre grille (chemin Ossie).">
+            <input id="fenetre-integree" type="checkbox">
+            Fenêtre intégrée
+          </label>
           <span class="sep">Vue :</span>
           <button data-view="diagram" class="actif">Dessin</button>
           <button data-view="source">Texte</button>
@@ -832,6 +838,11 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     }
   });
 
+  document.getElementById('recentrer').addEventListener('click', () => {
+    editor.fit();
+    say('fit() : zoom ajusté, dessin recentré');
+  });
+
   editor.addEventListener('urban-class-change', refreshPanels);
   editor.addEventListener('urban-class-error', (event) => {
     const { code, message, line } = event.detail;
@@ -980,7 +991,14 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   // modifie par apply() — c'est le chemin de la property grid
   // d'Ossie.
   const grid = createPropertyGrid(document.getElementById('grille'));
+  const integree = document.getElementById('fenetre-integree');
   editor.addEventListener('urban-class-select', (event) => {
+    if (integree.checked) {
+      // pas de preventDefault : la petite fenêtre de propriétés du
+      // composant s'affiche au clic ; la grille suit quand même
+      grid.show(event.detail.items, event.detail.apply, editor);
+      return;
+    }
     event.preventDefault();
     grid.show(event.detail.items, event.detail.apply, editor);
     if (event.detail.items.length > 0) {

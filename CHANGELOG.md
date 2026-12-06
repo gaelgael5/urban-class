@@ -6,6 +6,50 @@ une rupture du contrat est une version majeure).
 
 ## [Non publié]
 
+### Sélection au lasso, fenêtre de propriétés, textEditor, marqueur de lien
+(suite et fin du ticket « Sélection, propriétés et références
+(reprise d'urban-sequence) »)
+
+- **Lasso** : un appui dans le vide puis un glissement (seuil 5 px)
+  dessine un rectangle ; au relâchement, les éléments **entièrement
+  couverts** sont sélectionnés — boîtes et notes par leur cadre,
+  relations par tout leur tracé ; les membres suivent leur boîte.
+  Maj/Ctrl pendant le geste : ajout à la sélection ; Échap annule le
+  geste ; permis en lecture seule (la sélection reste libre).
+- **Maj+clic** ajoute ou retire de la sélection, comme Ctrl/Cmd.
+- **Petite fenêtre de propriétés intégrée** : un clic sur un élément
+  l'ouvre près du point cliqué — champs du modèle selon le genre et
+  le type (boîte : nom appliqué à la validation, libellé ; relation
+  class : type et cardinalités ; relation er : cardinalités et
+  relation identifiante ; membre class : visibilité, nom, type,
+  paramètres, classificateur ; attribut er : type, nom, clés
+  PK/FK/UK, commentaire ; note : texte) et description Markdown de
+  l'annexe. `preventDefault()` sur `urban-class-select` la masque
+  (l'hôte affiche sa grille) ; en lecture seule les champs sont
+  figés. La démo a une case « Fenêtre intégrée » pour basculer entre
+  les deux chemins.
+- **Délégué `textEditor`** (contrat, delegues) : posé par l'hôte,
+  `(container, { value, onChange, item }) => dispose`, il remplace
+  la zone de texte par défaut de la description.
+- **Marqueur de lien** : boîte, membre ou relation portant une
+  `reference` d'annexe (`{ cle, type, nom }`) affiche une pastille à
+  deux maillons (info-bulle : nom et type de l'objet), dans le dessin
+  et dans les exports SVG/PNG.
+- `update(id, patch)` réécrit désormais aussi la **forme d'une
+  relation** (`type`, `cardinality`, `identifying` — l'orientation
+  écrite est conservée quand le type ne change pas) et les **champs
+  d'un membre** (`visibility`, `name`, `type`, `parameters`,
+  `classifier` ; attribut er : `type`, `name`, `keys`, `comment`).
+
+### fit() : tout voir, recentré
+
+- **`fit(mode?)`** : `mode` devient facultatif (`all` par défaut).
+  La méthode ajuste le zoom pour que le dessin soit consultable en
+  entier (bornes de zoom comprises) et le **recentre** dans la zone
+  visible ; le bouton « Recentrer » de la démo l'appelle.
+- Le dessin plus petit que la zone visible est désormais **centré**
+  (au lieu de rester collé en haut à gauche), en continu.
+
 ### Import PlantUML et import Mermaid
 (tickets « Import PlantUML (diagrammes de classes) », la part import
 de « Import et export Mermaid » et l'aller-retour du ticket « Export

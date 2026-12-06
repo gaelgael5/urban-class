@@ -16,8 +16,10 @@ import {
   type Genre,
   type Item,
   type ItemTool,
+  type Member,
   type Position,
   type SchemaResolverDelegate,
+  type TextEditorDelegate,
   type ZoomMode
 } from '../contract/types.ts';
 import type {
@@ -75,6 +77,10 @@ const DEFAULT_GRID = 8;
  * clic de sélection, pas un glissement (contrat :
  * comportements.deplacement). */
 const DRAG_THRESHOLD_PX = 3;
+
+/** Déplacement minimal (px) pour qu'un glissement depuis le vide
+ * devienne un lasso — en deçà, c'est un clic (comme urban-sequence). */
+const LASSO_THRESHOLD_PX = 5;
 
 /** Direction d'un pas au clavier, par touche flèche. */
 const ARROW_STEPS: Record<string, readonly [number, number]> = {
@@ -189,6 +195,104 @@ const STYLE = `
   overflow: auto;
   min-height: 0;
   position: relative;
+  display: flex;
+}
+/* le repère des coordonnées contenu ; margin auto : centré dans la
+   zone quand le dessin est plus petit qu'elle, et le défilement
+   reste sain quand il déborde */
+.urban-class-content {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
+.urban-class-lasso {
+  position: absolute;
+  z-index: 3;
+  border: 1px dashed var(--uc-accent);
+  background: color-mix(in srgb, var(--uc-accent) 8%, transparent);
+  pointer-events: none;
+}
+.urban-class-props {
+  position: absolute;
+  z-index: 5;
+  min-width: 220px;
+  max-width: 280px;
+  box-sizing: border-box;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--uc-border);
+  border-radius: 6px;
+  background: var(--uc-surface);
+  color: var(--uc-text);
+  font: 12px/1.45 system-ui, sans-serif;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  cursor: default;
+}
+.urban-class-props header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.urban-class-props header code {
+  font-weight: 400;
+  color: var(--uc-muted);
+}
+.urban-class-props .uc-close {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  color: var(--uc-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.urban-class-props .uc-close:hover {
+  color: var(--uc-text);
+}
+.urban-class-props .uc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+.urban-class-props .uc-field > span {
+  color: var(--uc-muted);
+}
+.urban-class-props input[type="text"],
+.urban-class-props input:not([type]),
+.urban-class-props select,
+.urban-class-props textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 3px 5px;
+  border: 1px solid var(--uc-border);
+  border-radius: 4px;
+  background: var(--uc-surface);
+  color: var(--uc-text);
+  font: inherit;
+}
+.urban-class-props .uc-keys {
+  display: flex;
+  gap: 10px;
+}
+.urban-class-props .uc-keys label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.urban-class-props .uc-description-area {
+  min-height: 48px;
+  resize: vertical;
+}
+.urban-class-props .uc-description-static {
+  white-space: pre-wrap;
+  color: var(--uc-text);
+}
+.urban-class-props .uc-hint {
+  margin-top: 6px;
+  color: var(--uc-muted);
 }
 .urban-class-inline {
   position: absolute;
@@ -323,6 +427,381 @@ interface ToolsPanelView {
   tools: ItemTool[];
 }
 
+/** La petite fenêtre de propriétés intégrée (contrat :
+ * urban-class-select — preventDefault la masque), aux coordonnées
+ * contenu (zoom appliqué). */
+interface PropsWindowView {
+  item: Item;
+  genre: Genre;
+  x: number;
+  y: number;
+}
+
+const KIND_LABELS: Record<string, string> = {
+  class: 'Classe',
+  entity: 'Entité',
+  attribute: 'Attribut',
+  method: 'Méthode',
+  relation: 'Relation',
+  note: 'Note'
+};
+
+const CLASS_RELATION_TYPES: ClassRelationType[] = [
+  'inheritance', 'composition', 'aggregation', 'association',
+  'dependency', 'realization', 'link', 'link-dashed'
+];
+
+const ER_CARDINALITY_CHOICES: Array<{ value: string; label: string }> = [
+  { value: 'zero-or-one', label: 'zéro ou une' },
+  { value: 'exactly-one', label: 'exactement une' },
+  { value: 'zero-or-more', label: 'zéro ou plusieurs' },
+  { value: 'one-or-more', label: 'une ou plusieurs' }
+];
+
+function Field(props: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="uc-field">
+      <span>{props.label}</span>
+      {props.children}
+    </label>
+  );
+}
+
+/** Champ de nom : appliqué à la validation (Entrée ou sortie du
+ * champ) seulement — un renommage par frappe multiplierait les
+ * collisions et l'historique. */
+function NameField(props: {
+  label: string;
+  value: string;
+  readOnly: boolean;
+  onCommit: (value: string) => void;
+}) {
+  const [ draft, setDraft ] = React.useState(props.value);
+  React.useEffect(() => {
+    setDraft(props.value);
+  }, [ props.value ]);
+  const commit = () => {
+    const value = draft.trim();
+    if (value !== '' && value !== props.value && !props.readOnly) {
+      props.onCommit(value);
+    } else {
+      setDraft(props.value);
+    }
+  };
+  return (
+    <Field label={props.label}>
+      <input value={draft} readOnly={props.readOnly}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            commit();
+          } else if (event.key === 'Escape') {
+            setDraft(props.value);
+          }
+        }} />
+    </Field>
+  );
+}
+
+/** Délégué textEditor par défaut du contrat : une zone de texte
+ * simple. */
+const defaultTextEditor: TextEditorDelegate = (container, options) => {
+  const textarea = document.createElement('textarea');
+  textarea.className = 'uc-description-area';
+  textarea.value = options.value;
+  textarea.rows = 4;
+  textarea.addEventListener('input',
+    () => options.onChange(textarea.value));
+  container.appendChild(textarea);
+  return () => textarea.remove();
+};
+
+/** Section « Description (Markdown) » : monte le délégué textEditor
+ * de l'hôte (ou la zone de texte par défaut) et appelle son dispose
+ * quand la sélection change ou que la fenêtre se ferme. */
+function DescriptionSection(props: {
+  item: Item;
+  delegate: TextEditorDelegate | null;
+  readOnly: boolean;
+  onChange: (id: string, value: string) => void;
+}) {
+  const ref = React.useRef<HTMLDivElement | null>(null);
+  const description = typeof props.item.extend.description === 'string'
+    ? props.item.extend.description
+    : '';
+  const { item, delegate, readOnly, onChange } = props;
+  React.useEffect(() => {
+    const container = ref.current;
+    if (container === null || readOnly) {
+      return undefined;
+    }
+    const editor = delegate ?? defaultTextEditor;
+    const dispose = editor(container, {
+      value: typeof item.extend.description === 'string'
+        ? item.extend.description
+        : '',
+      onChange: (value) => onChange(item.id, value),
+      item
+    });
+    return () => {
+      try {
+        if (typeof dispose === 'function') {
+          dispose();
+        }
+      } finally {
+        container.replaceChildren();
+      }
+    };
+    // remonté seulement quand l'élément ou le délégué change
+  }, [ item.id, delegate, readOnly ]);
+  if (readOnly) {
+    return (
+      <div className="uc-field">
+        <span>Description (Markdown)</span>
+        <div className="uc-description-static">
+          {description === '' ? '—' : description}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="uc-field">
+      <span>Description (Markdown)</span>
+      <div ref={ref} />
+    </div>
+  );
+}
+
+/** La petite fenêtre de propriétés (contrat : urban-class-select,
+ * fenêtre masquée par preventDefault) : les champs du modèle selon
+ * le genre et le type d'élément, la description Markdown par le
+ * délégué textEditor. */
+function PropsWindow(props: {
+  view: PropsWindowView;
+  readOnly: boolean;
+  textEditor: TextEditorDelegate | null;
+  onApply: (id: string, patch: Record<string, unknown>) => void;
+  onDescription: (id: string, value: string) => void;
+  onClose: () => void;
+}) {
+  const { view, readOnly } = props;
+  const item = view.item;
+  const apply = (patch: Record<string, unknown>) => {
+    if (!readOnly) {
+      props.onApply(item.id, patch);
+    }
+  };
+
+  let fields: React.ReactNode = null;
+  if (item.kind === 'class' || item.kind === 'entity') {
+    fields = (
+      <>
+        <NameField label="Nom" value={item.id} readOnly={readOnly}
+          onCommit={(value) => props.onApply(item.id, { id: value })} />
+        <Field label="Libellé">
+          <input value={item.label === item.id ? '' : item.label}
+            readOnly={readOnly}
+            placeholder={item.id}
+            onChange={(event) => apply({ label: event.target.value })} />
+        </Field>
+      </>
+    );
+  } else if (item.kind === 'relation') {
+    fields = view.genre === 'class'
+      ? (
+        <>
+          <Field label="Type">
+            <select value={item.type_class ?? 'association'}
+              disabled={readOnly}
+              onChange={(event) => apply({ type: event.target.value })}>
+              {CLASS_RELATION_TYPES.map((type) =>
+                <option key={type} value={type}>{type}</option>)}
+            </select>
+          </Field>
+          <Field label={`Cardinalité (${ item.from })`}>
+            <input value={item.cardinality_class?.from ?? ''}
+              readOnly={readOnly} placeholder="1, 0..*, …"
+              onChange={(event) => apply({ cardinality: {
+                from: event.target.value === ''
+                  ? null : event.target.value
+              } })} />
+          </Field>
+          <Field label={`Cardinalité (${ item.to })`}>
+            <input value={item.cardinality_class?.to ?? ''}
+              readOnly={readOnly} placeholder="1, 0..*, …"
+              onChange={(event) => apply({ cardinality: {
+                to: event.target.value === ''
+                  ? null : event.target.value
+              } })} />
+          </Field>
+          <Field label="Libellé">
+            <input value={item.label} readOnly={readOnly}
+              onChange={(event) =>
+                apply({ label: event.target.value })} />
+          </Field>
+        </>
+      )
+      : (
+        <>
+          <Field label={`Cardinalité (${ item.from })`}>
+            <select value={item.cardinality_er?.from ?? 'exactly-one'}
+              disabled={readOnly}
+              onChange={(event) => apply({ cardinality: {
+                from: event.target.value
+              } })}>
+              {ER_CARDINALITY_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label={`Cardinalité (${ item.to })`}>
+            <select value={item.cardinality_er?.to ?? 'zero-or-more'}
+              disabled={readOnly}
+              onChange={(event) => apply({ cardinality: {
+                to: event.target.value
+              } })}>
+              {ER_CARDINALITY_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Relation identifiante (trait plein)">
+            <input type="checkbox" checked={item.identifying !== false}
+              disabled={readOnly}
+              onChange={(event) =>
+                apply({ identifying: event.target.checked })} />
+          </Field>
+          <Field label="Libellé">
+            <input value={item.label} readOnly={readOnly}
+              onChange={(event) =>
+                apply({ label: event.target.value })} />
+          </Field>
+        </>
+      );
+  } else if (item.kind === 'attribute' && 'keys' in item) {
+    // attribut d'entité (genre er) : Member n'a pas de champ keys
+    const keys = item.keys;
+    const toggleKey = (key: 'PK' | 'FK' | 'UK', on: boolean) =>
+      apply({ keys: on
+        ? [ ...keys, key ]
+        : keys.filter((existing) => existing !== key) });
+    fields = (
+      <>
+        <Field label="Type">
+          <input value={item.type} readOnly={readOnly}
+            onChange={(event) => apply({ type: event.target.value })} />
+        </Field>
+        <NameField label="Nom" value={item.name} readOnly={readOnly}
+          onCommit={(value) => props.onApply(item.id, { name: value })} />
+        <div className="uc-field">
+          <span>Clés</span>
+          <span className="uc-keys">
+            {([ 'PK', 'FK', 'UK' ] as const).map((key) => (
+              <label key={key}>
+                <input type="checkbox" checked={keys.includes(key)}
+                  disabled={readOnly}
+                  onChange={(event) =>
+                    toggleKey(key, event.target.checked)} />
+                {key}
+              </label>
+            ))}
+          </span>
+        </div>
+        <Field label="Commentaire">
+          <input value={item.comment ?? ''} readOnly={readOnly}
+            onChange={(event) => apply({
+              comment: event.target.value === ''
+                ? null : event.target.value
+            })} />
+        </Field>
+      </>
+    );
+  } else if (item.kind === 'attribute' || item.kind === 'method') {
+    fields = (
+      <>
+        <Field label="Visibilité">
+          <select value={item.visibility ?? ''} disabled={readOnly}
+            onChange={(event) => apply({
+              visibility: event.target.value === ''
+                ? null : event.target.value
+            })}>
+            <option value="">(aucune)</option>
+            <option value="+">+ public</option>
+            <option value="-">− privé</option>
+            <option value="#"># protégé</option>
+            <option value="~">~ paquet</option>
+          </select>
+        </Field>
+        <NameField label="Nom" value={item.name} readOnly={readOnly}
+          onCommit={(value) => props.onApply(item.id, { name: value })} />
+        <Field label={item.kind === 'method'
+          ? 'Type de retour' : 'Type'}>
+          <input value={item.type ?? ''} readOnly={readOnly}
+            onChange={(event) => apply({ type: event.target.value })} />
+        </Field>
+        {item.kind === 'method' && (
+          <Field label="Paramètres">
+            <input value={item.parameters ?? ''} readOnly={readOnly}
+              onChange={(event) =>
+                apply({ parameters: event.target.value })} />
+          </Field>
+        )}
+        <Field label="Classificateur">
+          <select value={item.classifier ?? ''} disabled={readOnly}
+            onChange={(event) => apply({
+              classifier: event.target.value === ''
+                ? null : event.target.value
+            })}>
+            <option value="">(aucun)</option>
+            <option value="static">static (souligné)</option>
+            <option value="abstract">abstract (italique)</option>
+          </select>
+        </Field>
+      </>
+    );
+  } else if (item.kind === 'note') {
+    fields = (
+      <Field label="Texte">
+        <input value={item.text} readOnly={readOnly}
+          onChange={(event) => apply({ text: event.target.value })} />
+      </Field>
+    );
+  }
+
+  return (
+    <div className="urban-class-props" role="dialog"
+      aria-label={`Propriétés — ${ KIND_LABELS[item.kind] ?? item.kind }`}
+      style={{ left: view.x, top: view.y }}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <header>
+        <span>
+          {KIND_LABELS[item.kind] ?? item.kind}{' '}
+          <code>{item.id}</code>
+        </span>
+        <button type="button" className="uc-close" aria-label="Fermer"
+          onClick={props.onClose}>✕</button>
+      </header>
+      {fields}
+      <DescriptionSection
+        item={item}
+        delegate={props.textEditor}
+        readOnly={readOnly}
+        onChange={props.onDescription}
+      />
+      {readOnly && <div className="uc-hint">Lecture seule.</div>}
+    </div>
+  );
+}
+
 /** Outil de la boîte à outils intégrée (contrat :
  * comportements.boite_a_outils). */
 type ToolboxTool = 'box' | 'note' | 'relation';
@@ -347,6 +826,14 @@ interface ViewState {
   connect: ConnectView | null;
   tools: ToolsPanelView | null;
   toolbox: ToolboxView | null;
+  /** Rectangle du lasso en cours, en pixels écran (zoom appliqué). */
+  lasso: {
+    left: number; top: number; width: number; height: number;
+  } | null;
+  /** La fenêtre de propriétés intégrée (null : fermée ou masquée
+   * par preventDefault sur urban-class-select). */
+  props: PropsWindowView | null;
+  textEditor: TextEditorDelegate | null;
   canUndo: boolean;
   canRedo: boolean;
   /** true : les flèches déplacent la sélection (sinon elles font
@@ -358,7 +845,11 @@ interface ViewProps {
   state: ViewState;
   onSourceInput: (text: string) => void;
   onZoom: (action: 'in' | 'out' | '100' | 'fit-width' | 'fit-all') => void;
-  onPick: (id: string | null, additive: boolean) => void;
+  onPick: (
+    id: string | null,
+    additive: boolean,
+    at: { clientX: number; clientY: number } | null
+  ) => void;
   onEscape: () => void;
   onEdit: (id: string | null) => void;
   onInlineCommit: (value: string) => void;
@@ -376,13 +867,17 @@ interface ViewProps {
   onPlace: (event: React.MouseEvent) => void;
   onDeleteSelection: () => void;
   onAutoLayout: () => void;
+  onApply: (id: string, patch: Record<string, unknown>) => void;
+  onDescription: (id: string, value: string) => void;
+  onCloseProps: () => void;
 }
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
   onInlineCommit, onInlineCancel, onCanvasDown, onCanvasMove,
   onCanvasUp, onCanvasCancel, onNudge, onToolsToggle, onTool, onUndo,
-  onRedo, onToolboxAction, onPlace, onDeleteSelection, onAutoLayout
+  onRedo, onToolboxAction, onPlace, onDeleteSelection, onAutoLayout,
+  onApply, onDescription, onCloseProps
 }: ViewProps): React.JSX.Element {
   if (state.kind === 'waiting') {
     return (
@@ -539,10 +1034,15 @@ function View({
             onPlace(event);
             return;
           }
+          if (((event.target as Element)
+            .closest?.('.urban-class-props') ?? null) !== null) {
+            return; // clic dans la fenêtre de propriétés
+          }
           const hit = (event.target as Element)
             .closest?.('[data-item-id]');
           onPick(hit?.getAttribute('data-item-id') ?? null,
-            event.ctrlKey || event.metaKey);
+            event.ctrlKey || event.metaKey || event.shiftKey,
+            { clientX: event.clientX, clientY: event.clientY });
         }}
         onDoubleClick={(event) => {
           const hit = (event.target as Element)
@@ -550,6 +1050,28 @@ function View({
           onEdit(hit?.getAttribute('data-item-id') ?? null);
         }}
       >
+        {armed !== null && (
+          <div className="urban-class-insert-hint">
+            {armed === 'relation'
+              ? 'Appuyez sur une boîte et glissez vers une autre'
+                + ' — Échap : annuler'
+              : `Cliquez dans le dessin pour poser ${
+                armed === 'note'
+                  ? 'la note'
+                  : toolbox!.genre === 'class'
+                    ? 'la classe'
+                    : 'l’entité' } — Échap : annuler`}
+          </div>
+        )}
+        {/* le repère des coordonnées contenu : le dessin et ses
+            surimpressions, centrés dans la zone (margin auto) */}
+        <div
+          className="urban-class-content"
+          style={{
+            width: state.svgWidth * state.zoom,
+            height: state.svgHeight * state.zoom
+          }}
+        >
         {state.inline !== null && (
           <input
             key={`${ state.inline.id }:${ state.inline.target }`}
@@ -585,18 +1107,18 @@ function View({
             onBlur={(event) => onInlineCommit(event.target.value)}
           />
         )}
-        {armed !== null && (
-          <div className="urban-class-insert-hint">
-            {armed === 'relation'
-              ? 'Appuyez sur une boîte et glissez vers une autre'
-                + ' — Échap : annuler'
-              : `Cliquez dans le dessin pour poser ${
-                armed === 'note'
-                  ? 'la note'
-                  : toolbox!.genre === 'class'
-                    ? 'la classe'
-                    : 'l’entité' } — Échap : annuler`}
-          </div>
+        {state.lasso !== null && (
+          <div className="urban-class-lasso" style={state.lasso} />
+        )}
+        {state.props !== null && (
+          <PropsWindow
+            view={state.props}
+            readOnly={state.readOnly}
+            textEditor={state.textEditor}
+            onApply={onApply}
+            onDescription={onDescription}
+            onClose={onCloseProps}
+          />
         )}
         {tools !== null && (
           <div
@@ -652,6 +1174,7 @@ function View({
                 state.svg }</svg>`
           }}
         />
+        </div>
       </div>
     </div>
   );
@@ -717,6 +1240,16 @@ export class UrbanClassElement extends HTMLElement {
     moved: boolean;
     origin: Map<string, Position>;
   } | null = null;
+  /** Lasso (contrat : comportements.repris_d_urban_sequence) :
+   * appui dans le vide, puis rectangle en coordonnées diagramme une
+   * fois le seuil de glissement franchi. */
+  #lasso: {
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    additive: boolean;
+    rect: { x1: number; y1: number; x2: number; y2: number } | null;
+  } | null = null;
   /** Le clic qui suit un tracé ou un glissement ne doit pas toucher
    * la sélection. */
   #suppressClick = false;
@@ -729,6 +1262,12 @@ export class UrbanClassElement extends HTMLElement {
   #armed: ToolboxTool | null = null;
   /** Délégué de résolution des boîtes `contenu: reference`. */
   #schemaResolver: SchemaResolverDelegate | null = null;
+  /** Délégué d'édition de la description Markdown (contrat :
+   * delegues.textEditor) ; null : zone de texte par défaut. */
+  #textEditor: TextEditorDelegate | null = null;
+  /** Fenêtre de propriétés intégrée ouverte : id et coordonnées
+   * contenu (zoom appliqué), null : fermée. */
+  #propsWindow: { id: string; x: number; y: number } | null = null;
   /** Contenu résolu, par id de boîte (jamais écrit sur le disque). */
   #resolved = new Map<string, ResolvedContent>();
   /** Jeton de génération : les réponses d'un chargement périmé sont
@@ -857,6 +1396,18 @@ export class UrbanClassElement extends HTMLElement {
    * marquée `contenu: reference` en objet JSON Schema. */
   get schemaResolver(): SchemaResolverDelegate | null {
     return this.#schemaResolver;
+  }
+
+  /** Délégué facultatif (contrat : delegues.textEditor), posé par
+   * l'hôte pour éditer la description Markdown dans la fenêtre de
+   * propriétés ; absent, une zone de texte simple le remplace. */
+  get textEditor(): TextEditorDelegate | null {
+    return this.#textEditor;
+  }
+
+  set textEditor(value: TextEditorDelegate | null) {
+    this.#textEditor = typeof value === 'function' ? value : null;
+    this.#render();
   }
 
   set schemaResolver(value: SchemaResolverDelegate | null) {
@@ -1285,6 +1836,9 @@ export class UrbanClassElement extends HTMLElement {
         connect: null,
         tools: null,
         toolbox: null,
+        lasso: null,
+        props: null,
+        textEditor: null,
         canUndo: false,
         canRedo: false,
         hasSelection: false
@@ -1303,6 +1857,9 @@ export class UrbanClassElement extends HTMLElement {
         connect: null,
         tools: null,
         toolbox: null,
+        lasso: null,
+        props: null,
+        textEditor: null,
         canUndo: false,
         canRedo: false,
         hasSelection: false
@@ -1331,6 +1888,18 @@ export class UrbanClassElement extends HTMLElement {
           && this.toolbox === 'default'
           ? { genre: model.genre, armed: this.#armed }
           : null,
+        lasso: this.#lasso?.rect != null
+          ? {
+            left: this.#lasso.rect.x1 * this.#zoom,
+            top: this.#lasso.rect.y1 * this.#zoom,
+            width: (this.#lasso.rect.x2 - this.#lasso.rect.x1)
+              * this.#zoom,
+            height: (this.#lasso.rect.y2 - this.#lasso.rect.y1)
+              * this.#zoom
+          }
+          : null,
+        props: this.#propsWindowView(model),
+        textEditor: this.#textEditor,
         canUndo: this.canUndo,
         canRedo: this.canRedo,
         hasSelection: this.#selection.length > 0
@@ -1341,7 +1910,7 @@ export class UrbanClassElement extends HTMLElement {
         state={state}
         onSourceInput={(text) => this.#onSourceInput(text)}
         onZoom={(action) => this.#onZoomAction(action)}
-        onPick={(id, additive) => this.#pick(id, additive)}
+        onPick={(id, additive, at) => this.#pick(id, additive, at)}
         onEscape={() => this.#onEscape()}
         onEdit={(id) => this.#beginEdit(id)}
         onInlineCommit={(value) => this.#endEdit(value)}
@@ -1359,8 +1928,48 @@ export class UrbanClassElement extends HTMLElement {
         onPlace={(event) => this.#place(event)}
         onDeleteSelection={() => this.#deleteSelection()}
         onAutoLayout={() => this.#autoLayoutAction()}
+        onApply={(id, patch) => this.#applyFromWindow(id, patch)}
+        onDescription={(id, value) => this.update(id, {
+          extend: { description: value.trim() === '' ? null : value }
+        })}
+        onCloseProps={() => {
+          this.#propsWindow = null;
+          this.#render();
+        }}
       />
     );
+  }
+
+  /** La petite fenêtre de propriétés à dessiner : l'élément doit
+   * exister encore (sinon elle se referme en silence). */
+  #propsWindowView(model: ClassModel | null): PropsWindowView | null {
+    const window = this.#propsWindow;
+    if (window === null || model === null) {
+      return null;
+    }
+    const item = this.#itemsNow()
+      .find((candidate) => candidate.id === window.id);
+    if (item === undefined) {
+      this.#propsWindow = null;
+      return null;
+    }
+    return { item, genre: model.genre, x: window.x, y: window.y };
+  }
+
+  /** Une modification venue de la petite fenêtre : les erreurs du
+   * contrat partent en urban-class-error au lieu de casser le rendu. */
+  #applyFromWindow(id: string, patch: Record<string, unknown>): void {
+    try {
+      this.update(id, patch);
+    } catch (error) {
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
   }
 
   /** L'éditeur sur place à dessiner, aux coordonnées écran (zoom). */
@@ -1485,14 +2094,17 @@ export class UrbanClassElement extends HTMLElement {
   #diagramPoint(
     event: { clientX: number; clientY: number }
   ): Position | null {
-    const scroll = this.shadowRoot?.querySelector('.urban-class-scroll');
-    if (!(scroll instanceof HTMLElement)) {
+    // le repère est le conteneur du dessin (.urban-class-content),
+    // qui suit le défilement et le centrage (margin auto)
+    const content = this.shadowRoot
+      ?.querySelector('.urban-class-content');
+    if (!(content instanceof HTMLElement)) {
       return null;
     }
-    const rect = scroll.getBoundingClientRect();
+    const rect = content.getBoundingClientRect();
     return {
-      x: (event.clientX - rect.left + scroll.scrollLeft) / this.#zoom,
-      y: (event.clientY - rect.top + scroll.scrollTop) / this.#zoom
+      x: (event.clientX - rect.left) / this.#zoom,
+      y: (event.clientY - rect.top) / this.#zoom
     };
   }
 
@@ -1620,21 +2232,27 @@ export class UrbanClassElement extends HTMLElement {
     if (this.#connect === null) {
       this.#dragDown(event);
     }
+    if (this.#connect === null && this.#drag === null) {
+      this.#lassoDown(event);
+    }
   }
 
   #canvasMove(event: React.PointerEvent): void {
     this.#connectMove(event);
     this.#dragMove(event);
+    this.#lassoMove(event);
   }
 
   #canvasUp(event: React.PointerEvent): void {
     this.#connectUp(event);
     this.#dragUp(event);
+    this.#lassoUp(event);
   }
 
   #canvasCancel(): void {
     this.#connectCancel();
     this.#dragCancel();
+    this.#lassoCancel();
   }
 
   /** La boîte ou la note déplaçable derrière un id d'item (un membre
@@ -1756,6 +2374,131 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
+  /** Appui dans le vide : candidat lasso. Le rectangle n'apparaît
+   * qu'au-delà du seuil de glissement — en deçà, le relâchement
+   * reste un clic (désélection). Permis en lecture seule : la
+   * sélection reste libre. */
+  #lassoDown(event: React.PointerEvent): void {
+    if (this.#doc === null || this.#view !== 'diagram'
+      || this.#armed !== null || event.button !== 0) {
+      return;
+    }
+    const target = event.target as Element;
+    if ((target.closest?.('[data-item-id], button, input, textarea, '
+      + 'select, .urban-class-inline, .urban-class-tools, '
+      + '.urban-class-props') ?? null)
+      !== null) {
+      return;
+    }
+    this.#lasso = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      additive: event.shiftKey || event.ctrlKey || event.metaKey,
+      rect: null
+    };
+  }
+
+  #lassoMove(event: React.PointerEvent): void {
+    const lasso = this.#lasso;
+    if (lasso === null || event.pointerId !== lasso.pointerId) {
+      return;
+    }
+    if (lasso.rect === null) {
+      if (Math.hypot(event.clientX - lasso.startClientX,
+        event.clientY - lasso.startClientY) < LASSO_THRESHOLD_PX) {
+        return;
+      }
+      try {
+        // suivre le glissement même hors de la zone
+        (event.currentTarget as Element)
+          .setPointerCapture(event.pointerId);
+      } catch {
+        // pointeur synthétique (tests) : les événements bouillonnent
+      }
+    }
+    const start = this.#diagramPoint(
+      { clientX: lasso.startClientX, clientY: lasso.startClientY });
+    const at = this.#diagramPoint(event);
+    if (start === null || at === null) {
+      return;
+    }
+    lasso.rect = {
+      x1: Math.min(start.x, at.x),
+      y1: Math.min(start.y, at.y),
+      x2: Math.max(start.x, at.x),
+      y2: Math.max(start.y, at.y)
+    };
+    this.#render();
+  }
+
+  /** Relâché : les éléments entièrement couverts sont sélectionnés
+   * (Maj/Ctrl : ajoutés à la sélection). Sous le seuil, le clic de
+   * désélection suit son cours. */
+  #lassoUp(event: React.PointerEvent): void {
+    const lasso = this.#lasso;
+    if (lasso === null || event.pointerId !== lasso.pointerId) {
+      return;
+    }
+    this.#lasso = null;
+    if (lasso.rect === null) {
+      return;
+    }
+    this.#suppressClick = true;
+    const hits = new Set(this.#lassoHits(lasso.rect));
+    if (lasso.additive) {
+      for (const id of this.#selection) {
+        hits.add(id);
+      }
+    }
+    const ids = this.#itemsNow()
+      .map((item) => item.id)
+      .filter((id) => hits.has(id));
+    this.#setSelection(ids, { emit: true });
+  }
+
+  #lassoCancel(): void {
+    if (this.#lasso === null) {
+      return;
+    }
+    const drawn = this.#lasso.rect !== null;
+    this.#lasso = null;
+    if (drawn) {
+      this.#suppressClick = true;
+      this.#render();
+    }
+  }
+
+  /** Éléments entièrement contenus dans le rectangle (coordonnées
+   * diagramme) : boîtes et notes par leur cadre, relations par tous
+   * les points de leur tracé. Les membres suivent leur boîte, ils ne
+   * se prennent pas un à un au lasso. */
+  #lassoHits(
+    rect: { x1: number; y1: number; x2: number; y2: number }
+  ): string[] {
+    const layout = this.#layout;
+    if (layout === null) {
+      return [];
+    }
+    const inside = (x1: number, y1: number, x2: number, y2: number) =>
+      x1 >= rect.x1 && x2 <= rect.x2 && y1 >= rect.y1 && y2 <= rect.y2;
+    const hits: string[] = [];
+    for (const box of layout.boxes.values()) {
+      if (inside(box.rect.x, box.rect.y,
+        box.rect.x + box.rect.width, box.rect.y + box.rect.height)) {
+        hits.push(box.id);
+      }
+    }
+    for (const edge of layout.edges) {
+      if (edge.points.every((point) =>
+        point.x >= rect.x1 && point.x <= rect.x2
+        && point.y >= rect.y1 && point.y <= rect.y2)) {
+        hits.push(edge.id);
+      }
+    }
+    return hits;
+  }
+
   /** Flèches : déplace les boîtes et notes de la sélection d'un pas
    * de grille (Maj : 4 pas ; grid 0 : pixel par pixel) — une seule
    * action annulable par appui. */
@@ -1797,6 +2540,10 @@ export class UrbanClassElement extends HTMLElement {
     }
     if (this.#drag !== null) {
       this.#dragCancel();
+      return;
+    }
+    if (this.#lasso !== null) {
+      this.#lassoCancel();
       return;
     }
     if (this.#armed !== null) {
@@ -2180,11 +2927,26 @@ export class UrbanClassElement extends HTMLElement {
     this.#setZoomLevel(level);
   }
 
-  fit(mode: 'width' | 'all' | 'fit-width' | 'fit-all'): void {
+  /** Ajuste le zoom pour que le dessin soit consultable en entier
+   * (`all`, défaut) ou sur sa largeur (`width`), et le recentre dans
+   * la zone visible (contrat : fit). */
+  fit(mode: 'width' | 'all' | 'fit-width' | 'fit-all' = 'all'): void {
     this.#zoomMode = mode === 'width' || mode === 'fit-width'
       ? 'fit-width'
       : 'fit-all';
     this.#applyFit();
+    // après le dessin : ramène le défilement au centre quand le
+    // contenu déborde encore (zoom borné) ; sinon margin auto centre
+    requestAnimationFrame(() => {
+      const scroller = this.shadowRoot
+        ?.querySelector('.urban-class-scroll');
+      if (scroller instanceof HTMLElement) {
+        scroller.scrollLeft =
+          (scroller.scrollWidth - scroller.clientWidth) / 2;
+        scroller.scrollTop =
+          (scroller.scrollHeight - scroller.clientHeight) / 2;
+      }
+    });
   }
 
   #applyFit(): void {
@@ -2240,7 +3002,12 @@ export class UrbanClassElement extends HTMLElement {
         throw new UrbanClassError(
           'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
       }
-      const { id: nextId, label, text, extend, position, ...rest } = patch;
+      const {
+        id: nextId, label, text, extend, position,
+        type, cardinality, identifying,
+        visibility, name, parameters, classifier, keys, comment,
+        ...rest
+      } = patch;
       void rest;
       if (typeof label === 'string') {
         if (item.kind === 'relation') {
@@ -2251,6 +3018,31 @@ export class UrbanClassElement extends HTMLElement {
       }
       if (typeof text === 'string' && item.kind === 'note') {
         doc.setNoteText(id, text);
+      }
+      if (item.kind === 'relation'
+        && (type !== undefined || cardinality !== undefined
+          || identifying !== undefined)) {
+        doc.setRelationShape(id, {
+          type: type as ClassRelationType | undefined,
+          cardinality: cardinality as
+            { from?: string | null; to?: string | null } | undefined,
+          identifying: identifying as boolean | undefined
+        });
+      }
+      if ((item.kind === 'attribute' || item.kind === 'method')
+        && (visibility !== undefined || name !== undefined
+          || type !== undefined || parameters !== undefined
+          || classifier !== undefined || keys !== undefined
+          || comment !== undefined)) {
+        doc.setMember(id, {
+          visibility: visibility as Member['visibility'] | undefined,
+          name: name as string | undefined,
+          type: type as string | null | undefined,
+          parameters: parameters as string | null | undefined,
+          classifier: classifier as Member['classifier'] | undefined,
+          keys: keys as string[] | undefined,
+          comment: comment as string | null | undefined
+        });
       }
       if (extend !== undefined && extend !== null
         && typeof extend === 'object') {
@@ -2287,6 +3079,11 @@ export class UrbanClassElement extends HTMLElement {
     }
     if (this.#tools !== null) {
       this.#tools = { id: moved(this.#tools.id) };
+    }
+    if (this.#propsWindow !== null) {
+      this.#propsWindow = {
+        ...this.#propsWindow, id: moved(this.#propsWindow.id)
+      };
     }
     const resolved = this.#resolved.get(oldId);
     if (resolved !== undefined) {
@@ -2493,9 +3290,14 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   /** Clic dans le dessin : id de l'élément le plus proche, ou null
-   * dans le vide ; Ctrl/Cmd ajoute ou retire (contrat,
-   * comportements.repris_d_urban_sequence). */
-  #pick(id: string | null, additive: boolean): void {
+   * dans le vide ; Ctrl/Cmd/Maj ajoute ou retire (contrat,
+   * comportements.repris_d_urban_sequence). Un clic simple sur un
+   * élément propose aussi la petite fenêtre de propriétés. */
+  #pick(
+    id: string | null,
+    additive: boolean,
+    at: { clientX: number; clientY: number } | null
+  ): void {
     if (this.#suppressClick) {
       this.#suppressClick = false;
       return;
@@ -2506,7 +3308,9 @@ export class UrbanClassElement extends HTMLElement {
       this.#render();
     }
     if (id === null) {
+      this.#propsWindow = null;
       this.#clearSelection();
+      this.#render();
       return;
     }
     let next: string[];
@@ -2517,7 +3321,28 @@ export class UrbanClassElement extends HTMLElement {
     } else {
       next = [ id ];
     }
-    this.#setSelection(next, { emit: true });
+    this.#setSelection(next, {
+      emit: true,
+      windowAt: additive ? undefined : this.#windowPoint(at) ?? undefined
+    });
+  }
+
+  /** Le coin haut-gauche de la petite fenêtre, en coordonnées
+   * contenu, un peu à droite et sous le point cliqué. */
+  #windowPoint(
+    at: { clientX: number; clientY: number } | null
+  ): { x: number; y: number } | null {
+    if (at === null) {
+      return null;
+    }
+    const point = this.#diagramPoint(at);
+    if (point === null) {
+      return null;
+    }
+    return {
+      x: Math.max(4, point.x * this.#zoom + 10),
+      y: Math.max(4, point.y * this.#zoom + 10)
+    };
   }
 
   #clearSelection(): void {
@@ -2527,14 +3352,20 @@ export class UrbanClassElement extends HTMLElement {
     this.#setSelection([], { emit: true });
   }
 
-  #setSelection(ids: string[], options: { emit: boolean }): void {
+  #setSelection(
+    ids: string[],
+    options: {
+      emit: boolean;
+      windowAt?: { x: number; y: number };
+    }
+  ): void {
     this.#selection = [ ...ids ];
+    // annulable : preventDefault() signifie « pas de petite fenêtre
+    // intégrée, l'hôte affiche sa grille » (contrat,
+    // evenements.urban-class-select)
+    let showWindow = !options.emit;
     if (options.emit) {
-      // annulable : preventDefault() signifie « pas de petite fenêtre
-      // intégrée, l'hôte affiche sa grille » — la fenêtre intégrée
-      // arrive avec la suite du ticket « Sélection, propriétés et
-      // références », l'événement et apply sont déjà du contrat
-      this.dispatchEvent(new CustomEvent(SELECT_EVENT, {
+      showWindow = this.dispatchEvent(new CustomEvent(SELECT_EVENT, {
         detail: {
           items: this.getSelection(),
           apply: (id: string, patch: Record<string, unknown>) =>
@@ -2544,6 +3375,16 @@ export class UrbanClassElement extends HTMLElement {
         bubbles: true,
         composed: true
       }));
+    }
+    if (ids.length !== 1) {
+      this.#propsWindow = null;
+    } else if (showWindow && options.windowAt !== undefined) {
+      this.#propsWindow = {
+        id: ids[0], x: options.windowAt.x, y: options.windowAt.y
+      };
+    } else if (this.#propsWindow !== null
+      && this.#propsWindow.id !== ids[0]) {
+      this.#propsWindow = null;
     }
     this.#render();
   }

@@ -193,7 +193,7 @@ methodes:
   "exportSvg()": "→ Promise<string> — SVG autonome au thème actif, à 100 %, polices génériques garanties"
   "getExportCapabilities()": "→ Promise<ExportCapabilities> — standard d'export urban-* v1 ; statique (répond avant tout chargement, élément jamais attaché compris), identique au fichier export-capabilities.json du paquet"
   "exportDiagram(request)": "→ Promise<ExportResult> — standard d'export urban-* v1 ; produit du modèle, jamais du dessin affiché ; rejette une ExportError (codes EXPORT_*)"
-  "zoomIn() / zoomOut() / zoomTo(level) / fit(mode)": "comme urban-sequence"
+  "zoomIn() / zoomOut() / zoomTo(level) / fit(mode?)": "comme urban-sequence ; fit : mode facultatif ('all' par défaut) — ajuste le zoom pour que le dessin soit consultable en entier (all) ou sur sa largeur (width), bornes de zoom comprises, et le recentre dans la zone visible (le dessin plus petit que la zone est centré, le dessin qui déborde encore a son défilement ramené au centre)"
   "undo() / redo()": "comme urban-sequence"
 
 evenements:

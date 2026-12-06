@@ -33,6 +33,49 @@ interface Pen {
   parts: string[];
   /** Ids sélectionnés : leurs éléments portent data-selected. */
   selected: ReadonlySet<string>;
+  /** id → info-bulle du marqueur de lien (annexe : reference). */
+  hints: ReadonlyMap<string, string>;
+}
+
+/** L'info-bulle du marqueur de lien d'un élément portant une
+ * `reference` d'annexe ({ cle, type, nom } — contrat,
+ * annexe.familles), ou undefined sans référence. */
+function referenceOf(
+  item: { extend: Record<string, unknown> }
+): string | undefined {
+  const reference = item.extend['reference'] as
+    { cle?: unknown; type?: unknown; nom?: unknown } | null | undefined;
+  if (reference === null || typeof reference !== 'object'
+    || typeof reference.cle !== 'string' || reference.cle.trim() === '') {
+    return undefined;
+  }
+  const name = typeof reference.nom === 'string'
+    && reference.nom.trim() !== ''
+    ? reference.nom.trim() : reference.cle.trim();
+  return typeof reference.type === 'string' && reference.type.trim() !== ''
+    ? `${ name } (${ reference.type.trim() })` : name;
+}
+
+/** Le pictogramme de lien (pastille à deux maillons, comme
+ * urban-sequence), si l'élément porte une référence ; l'info-bulle
+ * donne le nom de l'objet de l'hôte. */
+function referenceMark(pen: Pen, id: string, cx: number, cy: number): void {
+  const hint = pen.hints.get(id);
+  if (hint === undefined) {
+    return;
+  }
+  const { palette, parts } = pen;
+  parts.push(`<g class="uc-reference"`
+    + ` data-reference-for="${ escapeXml(id) }">`
+    + `<title>${ escapeXml(hint) }</title>`
+    + `<circle cx="${ cx }" cy="${ cy }" r="6.5"`
+    + ` fill="${ palette.surface }" stroke="${ palette.accent }"`
+    + ` stroke-width="1"/>`
+    + `<g transform="rotate(-35 ${ cx } ${ cy })" fill="none"`
+    + ` stroke="${ palette.accent }" stroke-width="1.2">`
+    + `<rect x="${ cx - 4.5 }" y="${ cy - 2 }" width="5" height="4" rx="2"/>`
+    + `<rect x="${ cx - 0.5 }" y="${ cy - 2 }" width="5" height="4" rx="2"/>`
+    + '</g></g>');
 }
 
 /** L'attribut data-item-id, plus data-selected si l'id est
@@ -104,12 +147,14 @@ function renderClassBox(pen: Pen, box: BoxLayout): void {
         + ` font-family="${ escapeXml(pen.palette.fontFamilyMono) }"`
         + `${ decoration }${ style } fill="${ palette.text }">${
           escapeXml(line.text) }</text>`);
+      referenceMark(pen, line.id, x + width - 9, lineY + 8);
       lineY += LINE_H;
     }
     top = lineY + PAD_Y;
   };
   compartment(box.attributes);
   compartment(box.methods);
+  referenceMark(pen, box.id, x + 10, y + 10);
   parts.push('</g>');
 }
 
@@ -124,6 +169,7 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
     + ` text-anchor="middle" font-size="${ NAME_FONT_SIZE }"`
     + ` font-weight="700" fill="${ palette.text }">${
       escapeXml(box.title) }</text>`);
+  referenceMark(pen, box.id, x + 10, y + 10);
   if (box.rows.length === 0) {
     parts.push('</g>');
     return;
@@ -157,6 +203,7 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
             escapeXml(row.keys) }</text>`
         : '')
       + '</g>');
+    referenceMark(pen, row.id, x + width - 9, rowY + 8);
     rowY += LINE_H;
   }
   parts.push('</g>');
@@ -386,6 +433,10 @@ function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
       + ` stroke="${ palette.surface }" stroke-width="3">${
         escapeXml(relation.label) }</text>`);
   }
+  if (pen.hints.has(edge.id)) {
+    const middle = middleOf(points);
+    referenceMark(pen, edge.id, middle.x, middle.y + 11);
+  }
 
   // cardinalités du genre class, près des extrémités
   if (genre === 'class' && relation.cardinality_class !== undefined) {
@@ -458,7 +509,27 @@ export function renderDiagram(
   handles = false,
   tools = false
 ): string {
-  const pen: Pen = { palette, parts: [], selected };
+  // marqueur de lien : boîtes, membres et relations portant une
+  // reference d'annexe (contrat, annexe.items)
+  const hints = new Map<string, string>();
+  const collect = (item: { id: string; extend: Record<string, unknown> }) => {
+    const hint = referenceOf(item);
+    if (hint !== undefined) {
+      hints.set(item.id, hint);
+    }
+  };
+  for (const box of model.boxes) {
+    collect(box);
+    for (const member of box.kind === 'class'
+      ? box.members : box.attributes) {
+      collect(member);
+    }
+  }
+  for (const relation of model.relations) {
+    collect(relation);
+  }
+
+  const pen: Pen = { palette, parts: [], selected, hints };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
 
   for (const noteEdge of layout.noteEdges) {

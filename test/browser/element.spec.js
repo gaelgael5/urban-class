@@ -220,6 +220,55 @@ describe('zoom', () => {
     element.zoomTo(0.01);
     expect(element.zoom).toBe(0.25);
   });
+
+  it('fit() sans argument ajuste le zoom (mode fit-all) et le dessin'
+    + ' est centré dans la zone', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+    element.zoomTo(0.5);
+    const zooms = [];
+    element.addEventListener('urban-class-zoom',
+      (event) => zooms.push(event.detail));
+    element.fit();
+    expect(element.zoom).toBe('fit-all');
+    expect(zooms[zooms.length - 1].mode).toBe('fit-all');
+    expect(zooms[zooms.length - 1].zoom).toBeGreaterThan(0.5);
+    // l'axe non limitant (ici la hauteur) est centré : marges hautes
+    // et basses égales, non nulles
+    await expect.poll(() => {
+      const content = element.shadowRoot
+        .querySelector('.urban-class-content').getBoundingClientRect();
+      const scroller = element.shadowRoot
+        .querySelector('.urban-class-scroll').getBoundingClientRect();
+      return content.top - scroller.top;
+    }).toBeGreaterThan(10);
+    const content = element.shadowRoot
+      .querySelector('.urban-class-content').getBoundingClientRect();
+    const scroller = element.shadowRoot
+      .querySelector('.urban-class-scroll').getBoundingClientRect();
+    expect(Math.abs((content.top - scroller.top)
+      - (scroller.bottom - content.bottom))).toBeLessThanOrEqual(2);
+  });
+
+  it('fit() recentre le défilement quand le dessin déborde encore',
+    async () => {
+      const element = mount();
+      element.setSource({ mermaid: MERMAID });
+      await expect.poll(() => element.shadowRoot.innerHTML)
+        .toContain('data-item-id="Client"');
+      // un dessin bien plus large que la zone, même au zoom minimal
+      element.moveTo('Commande', { x: 4000, y: 20 });
+      element.fit();
+      const scroller = element.shadowRoot
+        .querySelector('.urban-class-scroll');
+      await expect.poll(() => scroller.scrollLeft).toBeGreaterThan(10);
+      const expected =
+        (scroller.scrollWidth - scroller.clientWidth) / 2;
+      expect(Math.abs(scroller.scrollLeft - expected))
+        .toBeLessThanOrEqual(1);
+    });
 });
 
 describe('export', () => {
