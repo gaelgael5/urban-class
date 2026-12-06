@@ -546,8 +546,12 @@ const PAGE = `
             title="fit() : ajuste le zoom pour tout voir et recentre le dessin">Recentrer</button>
           <input id="recherche" type="search" list="recherche-resultats"
             placeholder="Rechercher…"
-            title="search(texte) → [{ id, label }] ; choisir un résultat appelle select(id)">
+            title="search(texte) → Promise<[{ id, label }]> (boîtes et relations, par libellé) ; choisir un résultat appelle select(id)">
           <datalist id="recherche-resultats"></datalist>
+          <label title="Pose le délégué search : il reçoit TOUS les objets (trouve: true ou false, objet = boîte ou relation) et rend les trouvés suivis des boîtes qui leur sont reliées.">
+            <input id="recherche-voisins" type="checkbox">
+            + voisins (délégué)
+          </label>
         </div>
         <div class="actions">
           <label title="Sans preventDefault() sur urban-class-select : la petite fenêtre de propriétés du composant s'affiche au clic (description Markdown comprise). Décochée, la page annule l'événement et montre sa propre grille (chemin Ossie).">
@@ -847,12 +851,41 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     say('fit() : zoom ajusté, dessin recentré');
   });
 
-  // Recherche par nom : search(texte) alimente la liste (id +
+  // Recherche par libellé : search(texte) alimente la liste (id +
   // libellé) ; choisir un résultat appelle select(id).
   const rechercheInput = document.getElementById('recherche');
   const rechercheListe = document.getElementById('recherche-resultats');
-  rechercheInput.addEventListener('input', () => {
-    const resultats = editor.search(rechercheInput.value);
+  const rechercheVoisins = document.getElementById('recherche-voisins');
+  // délégué search (contrat : delegues.search) : l'hôte reprend la
+  // main — ici, les trouvés puis les boîtes qui leur sont reliées
+  // (les relations parmi les candidats portent from et to)
+  const voisins = (texte, candidats) => {
+    const trouves = candidats.filter((c) => c.trouve).map((c) => c.id);
+    const retenus = new Set(trouves);
+    const relie = (id) => candidats.some(({ objet: r }) =>
+      r.kind === 'relation'
+      && ((r.from === id && retenus.has(r.to))
+        || (r.to === id && retenus.has(r.from))));
+    const relies = candidats.filter(({ id, objet }) =>
+      objet.kind !== 'relation' && !retenus.has(id) && relie(id));
+    return [ ...trouves, ...relies.map((c) => c.id) ];
+  };
+  rechercheVoisins.addEventListener('change', () => {
+    editor.delegates = rechercheVoisins.checked
+      ? { ...editor.delegates, search: voisins }
+      : { ...editor.delegates, search: undefined };
+    say(rechercheVoisins.checked
+      ? 'délégué search posé : trouvés + boîtes reliées'
+      : 'délégué search retiré : recherche du composant');
+    rechercheInput.dispatchEvent(new Event('input'));
+  });
+  let rechercheTour = 0;
+  rechercheInput.addEventListener('input', async () => {
+    const tour = ++rechercheTour;
+    const resultats = await editor.search(rechercheInput.value);
+    if (tour !== rechercheTour) {
+      return; // une frappe plus récente a déjà relancé la recherche
+    }
     rechercheListe.replaceChildren(
       ...resultats.slice(0, 20).map((resultat) => {
         const option = document.createElement('option');
@@ -862,8 +895,7 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       }));
     const exact = resultats.find(
       (resultat) => resultat.id === rechercheInput.value);
-    if (exact) {
-      editor.select(exact.id);
+    if (exact && editor.select(exact.id)) {
       say(`select('${ exact.id }') : « ${ exact.label } » sélectionné`);
     }
   });
@@ -1088,9 +1120,8 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     } catch (failure) {
       if (failure.code === 'DUPLICATE_ID') {
         say(`« ${ schema.title } » est déjà dans le diagramme (${ id })`);
+        // select émet urban-class-select : la grille suit
         editor.select([ id ]);
-        grid.show(editor.getSelection(),
-          (target, patch) => editor.update(target, patch), editor);
         showTab('proprietes');
         return;
       }
@@ -1133,8 +1164,6 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       } } });
     }
     editor.select([ id ]);
-    grid.show(editor.getSelection(),
-      (target, patch) => editor.update(target, patch), editor);
     showTab('proprietes');
     say(modeOutils === 'reference'
       ? `« ${ schema.title } » inséré en référence`

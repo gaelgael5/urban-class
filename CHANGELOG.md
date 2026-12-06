@@ -4,6 +4,52 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Délégué search, search asynchrone, select aligné sur la famille urban-*
+
+**Rupture du contrat** : `search` et `select` changent de forme et de
+sens (détail ci-dessous). Selon la règle semver du contrat, la
+prochaine publication est une version majeure.
+
+- **Délégué `search(texte, candidats)`** (même contrat que les autres
+  composants urban-*) : l'hôte reprend la main sur la recherche, par
+  exemple pour filtrer sur les propriétés des objets ou de leurs
+  voisins. Il reçoit **tous** les objets du diagramme en
+  `SearchCandidate` (`{ id, label, trouve, objet }`) : d'abord ceux
+  que le composant a trouvés (`trouve: true`, dans l'ordre qu'il
+  rendrait seul), puis les autres par ordre alphabétique. Il rend les
+  id à garder, dans l'ordre voulu ; les id inconnus et les doublons
+  sont ignorés. Un rejet du délégué fait rejeter `search` avec la
+  même erreur ; une réponse qui n'est pas un tableau de chaînes, avec
+  une `TypeError`. Sans diagramme chargé, il n'est pas appelé. Types
+  `ObjectMatch`, `SearchCandidate` et `SearchDelegate` exportés.
+- **Nouvelle propriété `delegates`** (`{ textEditor?,
+  schemaResolver?, search? }`), comme urban-sequence. Les propriétés
+  `textEditor` et `schemaResolver` restent, comme raccourcis.
+- **Rupture — `search(texte)` devient asynchrone** : il rend
+  toujours une `Promise<ObjectMatch[]>`, avec ou sans délégué. Un
+  texte qui n'est pas une chaîne fait rejeter la promesse
+  (`TypeError`). Migration : `await element.search(texte)`.
+- **Rupture — ce que `search` trouve et dans quel ordre** :
+  - seulement les **boîtes et les relations** ; les membres et les
+    notes ne sont plus rendus ;
+  - seul le **libellé** est cherché, plus l'identifiant ; une relation
+    sans libellé a son id pour libellé (avant : « from → to ») ;
+  - ordre : d'abord les libellés qui commencent par le texte, puis
+    les autres, chacun par ordre alphabétique (collation 'fr',
+    numérique) puis par id ; avant : l'ordre du document ;
+  - texte vide : tous les objets ; avant : aucun.
+- **Rupture — `select(id)`** se comporte comme un clic : il émet
+  `urban-class-select` (avant : aucun événement), amène la sélection
+  dans l'écran sans changer le zoom, et rend `true`. Un id inconnu, ou
+  aucun diagramme chargé, rend `false` sans rien changer (avant :
+  erreur `UNKNOWN_ID`). Un id qui n'est pas une chaîne lève une
+  `TypeError`. Une liste d'id reste acceptée.
+- Démo : le champ « Rechercher… » attend la promesse, et une case
+  « + voisins (délégué) » pose un délégué `search` qui ajoute aux
+  objets trouvés les boîtes qui leur sont reliées.
+
 ## [0.3.0] — 2026-12-06
 
 ### Tracé de lien : le curseur signale la cible
