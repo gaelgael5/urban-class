@@ -17,7 +17,7 @@ from .parse import UrbanClassError, parse
 
 __all__ = [ "mount", "parse", "UrbanClassError", "STATIC_DIR" ]
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"
 
 STATIC_DIR = Path(__file__).parent / "static"
 

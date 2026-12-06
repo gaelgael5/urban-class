@@ -50,6 +50,52 @@ element.addEventListener('urban-class-change', (event) => {
 événements, codes d'erreur, formats stockés. Les types TypeScript du
 contrat sont servis sous `/api/class/types/`.
 
+## Recherche et sélection
+
+`search(texte)` rend une promesse de `[{ id, label }]` : les boîtes
+et les relations dont le **libellé** contient le texte (casse,
+accents et espaces répétés ignorés). D'abord les libellés qui
+commencent par le texte, puis les autres, chacun par ordre
+alphabétique. Un texte vide rend tout. `select(id)` sélectionne
+l'objet comme un clic (événement `urban-class-select`), l'amène dans
+l'écran sans changer le zoom, et rend `false` si l'id est inconnu.
+
+```js
+const [ premier ] = await element.search('client');
+if (premier) element.select(premier.id);
+```
+
+Le **délégué `search`** (même contrat que les autres composants
+urban-*) laisse l'hôte décider du résultat. Il reçoit **tous** les
+objets du diagramme : `{ id, label, trouve, objet }`, où `trouve`
+est le verdict du composant et `objet` la boîte ou la relation du
+modèle (une relation porte `from` et `to`, chaque objet son `extend`).
+Il rend les `id` à garder, dans l'ordre voulu. Exemple : les boîtes
+trouvées qui sont reliées à une boîte dont le responsable est X (clé
+`responsable` posée par l'hôte dans l'annexe) :
+
+```js
+element.delegates = {
+  search(texte, candidats) {
+    const parId = new Map(candidats.map((c) => [ c.id, c.objet ]));
+    const responsableX = (id) => parId.get(id)?.extend?.responsable === 'X';
+    const relieAX = (id) => candidats.some(({ objet: r }) =>
+      r.kind === 'relation'
+      && ((r.from === id && responsableX(r.to))
+        || (r.to === id && responsableX(r.from))));
+    return candidats
+      .filter((c) => c.trouve && relieAX(c.id))
+      .map((c) => c.id);
+  }
+};
+```
+
+Le délégué peut être asynchrone (aller chercher les données de
+l'hôte, par exemple via `objet.extend.reference.cle`). S'il rejette,
+`search` rejette avec la même erreur ; s'il ne rend pas un tableau de
+chaînes, `search` rejette une `TypeError`. Les règles complètes sont
+dans [`docs/contrat.yaml`](docs/contrat.yaml) (`delegues.search`).
+
 ## Formats stockés
 
 - **`.mmd`** : Mermaid pur (`classDiagram` ou `erDiagram`), lisible

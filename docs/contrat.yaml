@@ -166,6 +166,7 @@ proprietes:
   itemTools: { type: "[{ name, label, svg }]", defaut: "[]", role: "outils d'objet injectés par l'hôte : un chevron au coin haut-droit d'une boîte survolée ou sélectionnée déplie ces icônes SVG vers le bas, à droite de l'objet (libellé au survol) ; un clic émet urban-class-tool et referme ; liste vide ou readonly = pas de chevron ; jamais dans l'export" }
   zoom: { type: "number | fit-width | fit-all", defaut: fit-all }
   undoDepth: { type: int, defaut: 100, attribut: undo-depth }
+  delegates: { type: "{ textEditor?, schemaResolver?, search? }", defaut: "{}", role: "délégués facultatifs de l'hôte (section delegues), comme urban-sequence ; chacun est lu au moment de servir ; les propriétés textEditor et schemaResolver restent des raccourcis de delegates.textEditor et delegates.schemaResolver" }
   canUndo: { type: boolean, lecture_seule: true }
   canRedo: { type: boolean, lecture_seule: true }
 
@@ -174,8 +175,8 @@ methodes:
   "getSource()": "→ { mermaid, extend } — réécriture sans perte (commentaires, ordre, lignes inconnues), positions comprises"
   "getModel()": "→ voir modele.Modele"
   "getDiagramSvg()": "→ Promise<string>, pour une vignette"
-  "select(ids)": "sélection programmatique : surligne sans émettre urban-class-select ; une liste d'identifiants, ou un identifiant seul (select('Client')) ; identifiant inconnu → UNKNOWN_ID"
-  "search(text)": "→ [{ id, label }] — recherche par sous-chaîne, insensible à la casse et aux accents, dans l'identifiant et le libellé de chaque élément sélectionnable ; label : libellé de la boîte, nom du membre, libellé de la relation (sinon « from → to »), texte de la note ; id est l'identifiant que select/update prennent ; ordre du document ; ne modifie ni le document ni la sélection"
+  "select(id)": "→ boolean — sélectionne comme un clic : émet urban-class-select (sans ouvrir la petite fenêtre, faute de point de clic) et amène la sélection dans la zone visible sans changer le zoom ; un identifiant (celui que search rend, ou tout id d'item : membre, note…) ou une liste ; rend false sans rien changer quand un identifiant est inconnu ou qu'aucun diagramme n'est chargé ; ne modifie jamais le document (aucun urban-class-change), marche en lecture seule ; un identifiant qui n'est pas une chaîne lève une TypeError"
+  "search(texte)": "→ Promise<[ObjectMatch]>, ObjectMatch = { id, label } — cherche parmi les objets du diagramme : boîtes (classes, entités) et relations ; ni les membres, ni les notes. Trouvé : le libellé contient le texte, sans tenir compte de la casse, des accents ni des espaces répétés ; le libellé est le nom dessiné (libellé de la boîte ou de la relation), ou l'id pour un objet sans nom ; l'id n'est pas cherché. Ordre : d'abord les libellés qui commencent par le texte, puis les autres ; dans chaque groupe, ordre alphabétique du libellé (collation 'fr', numérique), puis de l'id. Texte vide : tous les objets. Aucun diagramme chargé : []. Texte qui n'est pas une chaîne : la promesse rejette une TypeError. Avec le délégué search, l'hôte choisit le résultat (delegues.search). Lecture seule : ni document, ni sélection, ni événement"
   "getSelection()": "→ [Item]"
   # édition (toutes émettent urban-class-change ; en structure=host, seules moveTo et autoLayout s'appliquent, les autres émettent urban-class-request)
   "update(id, patch)": "modifie un item (champs du modèle et/ou extend) ; patch.id sur une boîte la renomme — toutes les lignes qui la citent (relations, notes, membres, annotations) sont réécrites et ses entrées d'annexe suivent (nom pris → DUPLICATE_ID, invalide → INVALID_NAME, ligne non comprise par le parseur citant le nom → RENAME_BLOCKED)"
@@ -218,6 +219,20 @@ evenements:
 delegues:
   textEditor: { facultatif: true, signature: "(container, { value, onChange, item }) => dispose", role: "comme urban-sequence" }
   schemaResolver: { facultatif: true, signature: "(reference) => Promise<objet JSON Schema>", role: "posé une fois par l'hôte (propriété de l'élément) ; résout la reference d'annexe d'une boîte marquée contenu: reference ; absent, rejeté ou schéma illisible → la boîte reste en en-tête seul et REFERENCE_UNRESOLVED est émis (avertissement)" }
+  search:
+    facultatif: true
+    signature: "(texte, candidats: [SearchCandidate]) => Promise<[id]> | [id]"
+    SearchCandidate: "ObjectMatch + { trouve: boolean, objet: Class|Entity|Relation } — trouve : verdict de la recherche du composant (son libellé contient le texte) ; objet : données vivantes, telles que getModel() les rend au moment de l'appel (modifications de la session, extend et contenu résolu compris) ; une relation porte from et to"
+    role: "même contrat que la famille urban-* (urban-archimate) : l'hôte reprend la main sur la recherche, par exemple pour filtrer sur les propriétés des objets ou de leurs voisins"
+    regles:
+      absent: comportement inchangé, le composant fait tout
+      appel: "search(texte) l'appelle une fois, avec TOUS les objets du diagramme, pas seulement ceux trouvés ; aucun diagramme chargé : pas d'appel, search rend []"
+      ordre_candidats: "d'abord ceux avec trouve: true, dans l'ordre que search rendrait seul ; puis les autres, par ordre alphabétique du libellé puis de l'id — candidats.filter(c => c.trouve).map(c => c.id) redonne exactement le résultat par défaut"
+      texte_vide: "tous les candidats ont trouve: true"
+      reponse: "les id à garder, dans l'ordre voulu ; search rend les { id, label } dans cet ordre ; un id qui ne désigne aucun objet du diagramme (membre, note, inconnu) est ignoré ; un doublon ne compte qu'une fois, à sa première place"
+      erreurs: "délégué qui rejette (ou lève) : search rejette avec la même erreur ; réponse qui n'est pas un tableau de chaînes : search rejette une TypeError qui nomme le délégué search ; le composant n'invente jamais ce que le délégué aurait dû répondre"
+      instantane: les candidats et les libellés sont ceux du moment de l'appel
+      lecture_seule: le diagramme ne change pas, aucun événement ; select ne change pas
 
 codes_erreur:
   PARSE_ERROR: Mermaid invalide (line renseignée) — le texte est conservé, le dessin affiche l'erreur
