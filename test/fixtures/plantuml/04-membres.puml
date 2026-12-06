@@ -1,0 +1,17 @@
+@startuml
+class Compte {
+  +String titulaire
+  -solde : Decimal
+  #List<Mouvement> mouvements
+  ~code
+  {static} +instance() : Compte
+  {abstract} -calculer() : Decimal
+  +deposer(montant : Decimal) : void
+  retirer(montant)
+}
+class Journal {
+  public String nom
+  private static int compteur
+  protected abstract void purger()
+}
+@enduml

@@ -1,0 +1,14 @@
+@startuml
+skinparam backgroundColor #EEEBDC
+hide circle
+title Diagramme des ventes
+!define TABLE class
+scale 1.5
+left to right direction
+class Vente {
+  +Decimal total
+  --
+  +valider() void
+}
+note on link : jamais lue
+@enduml

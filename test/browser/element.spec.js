@@ -123,7 +123,10 @@ describe('vue source', () => {
       { timeout: 3000 }
     ).toBe(true);
     // bandeau d'erreur visible, texte tapé conservé à l'écran
-    expect(element.shadowRoot.textContent).toContain('PARSE_ERROR');
+    // (l'événement part avant le rendu React : attendre le bandeau)
+    await expect.poll(
+      () => element.shadowRoot.textContent, { timeout: 3000 }
+    ).toContain('PARSE_ERROR');
     expect(element.shadowRoot.querySelector('textarea').value)
       .toBe(invalid);
     // le dernier état valide reste la source du composant
@@ -217,6 +220,55 @@ describe('zoom', () => {
     element.zoomTo(0.01);
     expect(element.zoom).toBe(0.25);
   });
+
+  it('fit() sans argument ajuste le zoom (mode fit-all) et le dessin'
+    + ' est centré dans la zone', async () => {
+    const element = mount();
+    element.setSource({ mermaid: MERMAID });
+    await expect.poll(() => element.shadowRoot.innerHTML)
+      .toContain('data-item-id="Client"');
+    element.zoomTo(0.5);
+    const zooms = [];
+    element.addEventListener('urban-class-zoom',
+      (event) => zooms.push(event.detail));
+    element.fit();
+    expect(element.zoom).toBe('fit-all');
+    expect(zooms[zooms.length - 1].mode).toBe('fit-all');
+    expect(zooms[zooms.length - 1].zoom).toBeGreaterThan(0.5);
+    // l'axe non limitant (ici la hauteur) est centré : marges hautes
+    // et basses égales, non nulles
+    await expect.poll(() => {
+      const content = element.shadowRoot
+        .querySelector('.urban-class-content').getBoundingClientRect();
+      const scroller = element.shadowRoot
+        .querySelector('.urban-class-scroll').getBoundingClientRect();
+      return content.top - scroller.top;
+    }).toBeGreaterThan(10);
+    const content = element.shadowRoot
+      .querySelector('.urban-class-content').getBoundingClientRect();
+    const scroller = element.shadowRoot
+      .querySelector('.urban-class-scroll').getBoundingClientRect();
+    expect(Math.abs((content.top - scroller.top)
+      - (scroller.bottom - content.bottom))).toBeLessThanOrEqual(2);
+  });
+
+  it('fit() recentre le défilement quand le dessin déborde encore',
+    async () => {
+      const element = mount();
+      element.setSource({ mermaid: MERMAID });
+      await expect.poll(() => element.shadowRoot.innerHTML)
+        .toContain('data-item-id="Client"');
+      // un dessin bien plus large que la zone, même au zoom minimal
+      element.moveTo('Commande', { x: 4000, y: 20 });
+      element.fit();
+      const scroller = element.shadowRoot
+        .querySelector('.urban-class-scroll');
+      await expect.poll(() => scroller.scrollLeft).toBeGreaterThan(10);
+      const expected =
+        (scroller.scrollWidth - scroller.clientWidth) / 2;
+      expect(Math.abs(scroller.scrollLeft - expected))
+        .toBeLessThanOrEqual(1);
+    });
 });
 
 describe('export', () => {
@@ -714,6 +766,37 @@ describe('tracé de relation (contrat : urban-class-connect,'
     expect(element.getSource().mermaid)
       .toContain('  Commande *-- Client : contient');
     expect(element.getSelection()[0].kind).toBe('relation');
+  });
+
+  it('pendant le tracé le curseur est une croix ; au survol d’une'
+    + ' boîte cible il montre que le dépôt est possible', async () => {
+    const element = mount();
+    await ready(element, { mermaid: MERMAID });
+    const scroller = scrollerOf(element);
+    pointer('pointerdown', handleOf(element, 'Commande'));
+    // dans le vide : croix, pas de cible signalée
+    const rect = element.shadowRoot
+      .querySelector('.urban-class-content').getBoundingClientRect();
+    const vide = { clientX: rect.left - 10, clientY: rect.top + 5 };
+    pointer('pointermove', scroller, vide);
+    await expect.poll(() => scroller.classList
+      .contains('urban-class-connecting')).toBe(true);
+    expect(scroller.classList.contains('urban-class-connect-target'))
+      .toBe(false);
+    expect(getComputedStyle(scroller).cursor).toBe('crosshair');
+    // sur une boîte : la cible est signalée par le curseur
+    const target = element.shadowRoot
+      .querySelector('[data-item-id="Client"]');
+    pointer('pointermove', target, { clientX: 60, clientY: 60 });
+    await expect.poll(() => scroller.classList
+      .contains('urban-class-connect-target')).toBe(true);
+    expect(getComputedStyle(target).cursor).toBe('copy');
+    // relâché dans le vide : curseur normal, rien n'est inséré
+    const before = element.getModel().relations.length;
+    pointer('pointerup', scroller, vide);
+    await expect.poll(() => scroller.classList
+      .contains('urban-class-connecting')).toBe(false);
+    expect(element.getModel().relations).toHaveLength(before);
   });
 
   it('réflexif : une boîte vers elle-même', async () => {
@@ -1620,8 +1703,9 @@ describe('déplacer une boîte (glisser-déposer et clavier, contrat :'
     expect(element.getSource()).toEqual(before);
   });
 
-  it('une position négative est gardée dans l’annexe mais ramenée'
-    + ' dans le dessin, sans réécrire les autres', async () => {
+  it('une position négative est gardée dans l’annexe sans réécrire'
+    + ' les autres ; à l’affichage tout le dessin glisse du côté'
+    + ' opposé', async () => {
     const element = mount();
     await ready(element);
     element.moveTo('Commande', { x: 200, y: 16 });
@@ -1631,7 +1715,23 @@ describe('déplacer une boîte (glisser-déposer et clavier, contrat :'
     expect(items.Commande.position).toEqual({ x: 200, y: 16 });
     await expect.poll(() => boxAt(element, 'Client'))
       .toEqual({ x: 0, y: 0 });
-    expect(boxAt(element, 'Commande')).toEqual({ x: 200, y: 16 });
+    expect(boxAt(element, 'Commande')).toEqual({ x: 264, y: 40 });
+  });
+
+  it('pousser au-delà du bord haut ou gauche ne bloque pas : la'
+    + ' position écrite devient négative et le reste du diagramme'
+    + ' est poussé du côté opposé', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('Client', { x: 16, y: 16 });
+    element.moveTo('Commande', { x: 240, y: 120 });
+    drag(element, 'Client', -64, -48);
+    const items = element.getSource().extend.items;
+    expect(items.Client.position).toEqual({ x: -48, y: -32 });
+    expect(items.Commande.position).toEqual({ x: 240, y: 120 });
+    await expect.poll(() => boxAt(element, 'Client'))
+      .toEqual({ x: 0, y: 0 });
+    expect(boxAt(element, 'Commande')).toEqual({ x: 288, y: 152 });
   });
 
   it('grid=0 : le déplacement est au pixel près', async () => {

@@ -538,12 +538,22 @@ const PAGE = `
           <button data-exemple="heritage">Héritage (auto)</button>
           <button data-exemple="constructions">Constructions</button>
           <label class="bouton">Fichier local…
-            <input id="fichier-local" type="file" accept=".mmd,.txt" hidden>
+            <input id="fichier-local" type="file" accept=".mmd,.txt,.puml,.plantuml" hidden>
           </label>
           <button id="recharger"
             title="setSource(getSource()) : recharge le document, les références se re-résolvent">Recharger</button>
+          <button id="recentrer"
+            title="fit() : ajuste le zoom pour tout voir et recentre le dessin">Recentrer</button>
+          <input id="recherche" type="search" list="recherche-resultats"
+            placeholder="Rechercher…"
+            title="search(texte) → [{ id, label }] ; choisir un résultat appelle select(id)">
+          <datalist id="recherche-resultats"></datalist>
         </div>
         <div class="actions">
+          <label title="Sans preventDefault() sur urban-class-select : la petite fenêtre de propriétés du composant s'affiche au clic (description Markdown comprise). Décochée, la page annule l'événement et montre sa propre grille (chemin Ossie).">
+            <input id="fenetre-integree" type="checkbox">
+            Fenêtre intégrée
+          </label>
           <span class="sep">Vue :</span>
           <button data-view="diagram" class="actif">Dessin</button>
           <button data-view="source">Texte</button>
@@ -553,7 +563,12 @@ const PAGE = `
           <span class="sep">Télécharger :</span>
           <button id="dl-mmd">.mmd</button>
           <button id="dl-yaml">.extend.yaml</button>
-          <button id="dl-svg" title="exportSvg()">.svg</button>
+          <button id="dl-puml"
+            title="exportDiagram({ format: 'plantuml' }) — classes seulement">.puml</button>
+          <button id="dl-svg"
+            title="exportDiagram({ format: 'svg' })">.svg</button>
+          <button id="dl-png"
+            title="exportDiagram({ format: 'png' }) — PNG ×2">.png</button>
         </div>
         <p class="aide">Les positions des boîtes vivent dans l'annexe
           <code>.extend.yaml</code>, jamais dans le Mermaid : une boîte
@@ -827,6 +842,32 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     }
   });
 
+  document.getElementById('recentrer').addEventListener('click', () => {
+    editor.fit();
+    say('fit() : zoom ajusté, dessin recentré');
+  });
+
+  // Recherche par nom : search(texte) alimente la liste (id +
+  // libellé) ; choisir un résultat appelle select(id).
+  const rechercheInput = document.getElementById('recherche');
+  const rechercheListe = document.getElementById('recherche-resultats');
+  rechercheInput.addEventListener('input', () => {
+    const resultats = editor.search(rechercheInput.value);
+    rechercheListe.replaceChildren(
+      ...resultats.slice(0, 20).map((resultat) => {
+        const option = document.createElement('option');
+        option.value = resultat.id;
+        option.label = resultat.label;
+        return option;
+      }));
+    const exact = resultats.find(
+      (resultat) => resultat.id === rechercheInput.value);
+    if (exact) {
+      editor.select(exact.id);
+      say(`select('${ exact.id }') : « ${ exact.label } » sélectionné`);
+    }
+  });
+
   editor.addEventListener('urban-class-change', refreshPanels);
   editor.addEventListener('urban-class-error', (event) => {
     const { code, message, line } = event.detail;
@@ -870,8 +911,26 @@ export function wire(mod, { fixturesBase = './' } = {}) {
       if (file === undefined) {
         return;
       }
-      currentName = file.name.replace(/\.(mmd|txt)$/, '');
-      editor.setSource({ mermaid: await file.text() });
+      const plantUml = /\.(puml|plantuml)$/i.test(file.name);
+      const text = await file.text();
+      try {
+        const { warnings } = plantUml
+          ? editor.importPlantUml(text)
+          : editor.importMermaid(text);
+        currentName = file.name.replace(/\.(mmd|txt|puml|plantuml)$/i, '');
+        say(`${ file.name } importé`
+          + (warnings.length > 0
+            ? ` — ${ warnings.length } avertissement(s), voir la console`
+            : ''));
+        for (const warning of warnings) {
+          console.warn('[import]', warning.message);
+        }
+      } catch (error) {
+        say(`import refusé : ${ error.message }`, true);
+        return;
+      } finally {
+        event.target.value = '';
+      }
       refreshPanels();
       grid.reload(editor);
     });
@@ -917,10 +976,27 @@ export function wire(mod, { fixturesBase = './' } = {}) {
     download(currentName + '.extend.yaml',
       extendToYaml(editor.getSource().extend), 'text/yaml');
   });
-  document.getElementById('dl-svg').addEventListener('click', async () => {
-    download(currentName + '.svg',
-      await editor.exportSvg(), 'image/svg+xml');
-  });
+  // standard d'export urban-* : exportDiagram({ format }) rend le
+  // contenu (texte ou octets), le nom de fichier et le type MIME ;
+  // chaque avertissement porte un code stable
+  const downloadExport = async (format) => {
+    try {
+      const result = await editor.exportDiagram({ format });
+      for (const warning of result.warnings) {
+        say(`${ warning.code } : ${ warning.message }`, true);
+      }
+      download(currentName + '.' + result.filename.split('.').pop(),
+        result.content, result.mediaType);
+    } catch (error) {
+      say(`${ error.code ?? error.name } : ${ error.message }`, true);
+    }
+  };
+  document.getElementById('dl-puml').addEventListener('click',
+    () => downloadExport('plantuml'));
+  document.getElementById('dl-svg').addEventListener('click',
+    () => downloadExport('svg'));
+  document.getElementById('dl-png').addEventListener('click',
+    () => downloadExport('png'));
 
   const showTab = (name) => {
     for (const other of app.querySelectorAll('[data-onglet]')) {
@@ -940,7 +1016,14 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   // modifie par apply() — c'est le chemin de la property grid
   // d'Ossie.
   const grid = createPropertyGrid(document.getElementById('grille'));
+  const integree = document.getElementById('fenetre-integree');
   editor.addEventListener('urban-class-select', (event) => {
+    if (integree.checked) {
+      // pas de preventDefault : la petite fenêtre de propriétés du
+      // composant s'affiche au clic ; la grille suit quand même
+      grid.show(event.detail.items, event.detail.apply, editor);
+      return;
+    }
     event.preventDefault();
     grid.show(event.detail.items, event.detail.apply, editor);
     if (event.detail.items.length > 0) {

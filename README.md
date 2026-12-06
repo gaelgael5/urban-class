@@ -80,6 +80,38 @@ d'annexe ; si une ligne non comprise par le parseur cite le nom
 (ex. `style`), le renommage est refusé (`RENAME_BLOCKED`) plutôt que
 de casser le document.
 
+## Import PlantUML
+
+`importPlantUml(text)` (ou la fonction pure `fromPlantUml(text)`)
+convertit un **diagramme de classes** PlantUML en `classDiagram`
+Mermaid. Un PlantUML d'un autre genre (séquence, entité-relation…)
+est refusé (`UNSUPPORTED_DIAGRAM`), un texte cassé aussi
+(`PLANTUML_PARSE_ERROR`) ; dans les deux cas le diagramme courant
+n'est pas remplacé. **Aucune perte silencieuse** : chaque ligne non
+convertie produit un avertissement `PLANTUML_UNSUPPORTED` avec sa
+ligne et son motif.
+
+| PlantUML | Mermaid |
+|---|---|
+| `class` / `abstract class` / `interface` / `enum` / `annotation` | `class` + annotation `<<abstract>>`, `<<interface>>`, `<<enumeration>>`, `<<annotation>>` |
+| stéréotype `<<service>>` | annotation (une seule par classe ; les suivantes sont signalées) |
+| `class "Libellé" as Id` | `class Id["Libellé"]` |
+| générique `class Cache<K, V>` | `class Cache~K, V~` (aussi dans les types : `List<int>` → `List~int~`) |
+| `class X extends Y` / `implements A,B` | relations `X --|> Y` / `X ..|> A` + `X ..|> B` |
+| membres `+nom : type`, `{static}`, `{abstract}` | `+type nom`, classificateurs `$` / `*` |
+| membres style Java (`TestReport run(Task);`, `public`, `private static`…) | type de retour après la signature, visibilités traduites (`;`, initialiseurs `= …` et `throws …` retirés, signalés) |
+| flèches (`<\|--`, `*--`, `o--`, `-->`, `..>`, `..\|>`, `--`, `..`, formes inversées) | les mêmes ; couleur `-[#red]->` et direction `-up->` retirées |
+| cardinalités `"1" --> "0..*"` et libellé `: texte` | les mêmes (chevron d'orientation du libellé retiré) |
+| `package` / `namespace` (un niveau) | `namespace` ; relations et notes remontées à la racine |
+| `note right of X : …`, `note "…" as N`, blocs `… end note` | `note for X "…"`, `note "…"` (multi-lignes joint par `<br/>`) |
+| commentaires `' …` (dont les identifiants `' @…` d'un export) | `%% …` (les identifiants redeviennent des identifiants) |
+| `left to right direction` | `direction LR` |
+| `skinparam`, `hide` / `show`, `title`, `!…`, `scale`, séparateurs `--` de compartiments… | ignorés avec avertissement |
+
+L'aller-retour est garanti : import PlantUML → `exportPlantUml()` →
+import redonne le même modèle, identifiants compris (testé sur un
+corpus réel).
+
 ## Développement
 
 ```bash

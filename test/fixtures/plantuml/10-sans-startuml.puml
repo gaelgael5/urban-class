@@ -1,0 +1,4 @@
+class Seule {
+  +String nom
+}
+Seule --> Autre

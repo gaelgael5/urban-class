@@ -174,7 +174,8 @@ methodes:
   "getSource()": "→ { mermaid, extend } — réécriture sans perte (commentaires, ordre, lignes inconnues), positions comprises"
   "getModel()": "→ voir modele.Modele"
   "getDiagramSvg()": "→ Promise<string>, pour une vignette"
-  "select(ids)": ""
+  "select(ids)": "sélection programmatique : surligne sans émettre urban-class-select ; une liste d'identifiants, ou un identifiant seul (select('Client')) ; identifiant inconnu → UNKNOWN_ID"
+  "search(text)": "→ [{ id, label }] — recherche par sous-chaîne, insensible à la casse et aux accents, dans l'identifiant et le libellé de chaque élément sélectionnable ; label : libellé de la boîte, nom du membre, libellé de la relation (sinon « from → to »), texte de la note ; id est l'identifiant que select/update prennent ; ordre du document ; ne modifie ni le document ni la sélection"
   "getSelection()": "→ [Item]"
   # édition (toutes émettent urban-class-change ; en structure=host, seules moveTo et autoLayout s'appliquent, les autres émettent urban-class-request)
   "update(id, patch)": "modifie un item (champs du modèle et/ou extend) ; patch.id sur une boîte la renomme — toutes les lignes qui la citent (relations, notes, membres, annotations) sont réécrites et ses entrées d'annexe suivent (nom pris → DUPLICATE_ID, invalide → INVALID_NAME, ligne non comprise par le parseur citant le nom → RENAME_BLOCKED)"
@@ -186,12 +187,14 @@ methodes:
   "remove(ids)": "retirer une boîte retire ses relations"
   "moveTo(id, { x, y })": "position d'une boîte ou d'une note, aimantée sur grid"
   "autoLayout(ids?)": "replace automatiquement toutes les boîtes (ou celles données) et écrit leurs positions ; une seule action annulable"
-  "importMermaid(text)": "→ { warnings }"
-  "importPlantUml(text)": "→ { warnings } — diagramme de classes PlantUML → classDiagram"
-  "exportMermaid({ withIds })": "→ string, lisible par Mermaid 11"
-  "exportPlantUml()": "→ string — genre class seulement ; genre er : UNSUPPORTED_DIAGRAM"
-  "exportSvg()": "→ Promise<string> — SVG autonome, à 100 %"
-  "zoomIn() / zoomOut() / zoomTo(level) / fit(mode)": "comme urban-sequence"
+  "importMermaid(text)": "→ { warnings } — remplace le document (annexe vide, identifiants attribués tout de suite, historique remis à zéro, un change émis) ; texte illisible : PARSE_ERROR ou UNSUPPORTED_DIAGRAM levée, document courant intact"
+  "importPlantUml(text)": "→ { warnings } — diagramme de classes PlantUML → classDiagram puis importMermaid ; avertissements PLANTUML_UNSUPPORTED (ligne, motif) aussi émis en urban-class-error ; autre genre PlantUML (séquence, entité-relation…) : UNSUPPORTED_DIAGRAM levée, document courant intact"
+  "exportMermaid({ withIds })": "→ string, lisible par Mermaid 11 (withIds par défaut : true)"
+  "exportPlantUml()": "→ string — genre class seulement ; genre er : UNSUPPORTED_DIAGRAM ; identifiants en commentaires ' @…"
+  "exportSvg()": "→ Promise<string> — SVG autonome au thème actif, à 100 %, polices génériques garanties"
+  "getExportCapabilities()": "→ Promise<ExportCapabilities> — standard d'export urban-* v1 ; statique (répond avant tout chargement, élément jamais attaché compris), identique au fichier export-capabilities.json du paquet"
+  "exportDiagram(request)": "→ Promise<ExportResult> — standard d'export urban-* v1 ; produit du modèle, jamais du dessin affiché ; rejette une ExportError (codes EXPORT_*)"
+  "zoomIn() / zoomOut() / zoomTo(level) / fit(mode?)": "comme urban-sequence ; fit : mode facultatif ('all' par défaut) — ajuste le zoom pour que le dessin soit consultable en entier (all) ou sur sa largeur (width), bornes de zoom comprises, et le recentre dans la zone visible (le dessin plus petit que la zone est centré, le dessin qui déborde encore a son défilement ramené au centre)"
   "undo() / redo()": "comme urban-sequence"
 
 evenements:
@@ -246,10 +249,10 @@ comportements:
   deplacement:
     geste: "appui sur une boîte (hors poignée de lien) puis glissement : la boîte suit, aimantée sur grid, ses relations se retracent en direct ; une sélection multiple se déplace d'un bloc ; Échap pendant le glissement annule ; un seul urban-class-change au relâchement"
     clavier: flèches = un pas de grille ; Maj + flèches = 4 pas
-    hors_zone: "une boîte peut être déposée hors de la zone visible (la zone s'agrandit, rien n'est rogné) ; une position négative est acceptée dans l'annexe et ramenée dans le dessin à l'affichage, sans réécrire les autres positions"
+    hors_zone: "une boîte peut être déposée hors de la zone visible (la zone s'agrandit, rien n'est rogné) ; une position négative est acceptée dans l'annexe, sans réécrire les autres positions ; à l'affichage, tout le dessin glisse d'autant du côté opposé : rien ne bloque contre le bord haut ou gauche, pousser encore pousse le reste du diagramme"
     readonly: pas de déplacement
   trace:
-    geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien"
+    geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien ; pendant le tracé le curseur est une croix et, au survol d'une boîte cible, il change pour montrer que le dépôt est possible"
   membres: "double-clic sur une ligne de membre : édition sur place du texte de la ligne en syntaxe Mermaid (ex. « +String nom », « string id PK ») ; Entrée valide, Échap annule ; un bouton + en bas de la boîte sélectionnée ajoute une ligne ; Suppr sur un membre sélectionné le retire"
   placement_auto: "graphe en couches ; héritage et réalisation orientés vers le haut (genre class) ; sans chevauchement ; déterministe : le même texte donne les mêmes positions"
   reorganiser: "un bouton « Réorganiser » dans la barre replace tout le diagramme, ou la sélection si elle n'est pas vide, par autoLayout (même moteur que le placement automatique) ; inactif en lecture seule"
@@ -274,10 +277,22 @@ rendu:
 # ---------------------------------------------------------------------------
 import_export:
   principe: le Mermaid reste le seul format stocké ; PlantUML et SVG sont des conversions
-  fonctions_pures: "fromPlantUml(text), toPlantUml(mermaid), toSvg(mermaid, extend?) exportées par le module, sans élément"
+  fonctions_pures: "fromPlantUml(text), toPlantUml(mermaid), toSvg(mermaid, extend?), exportDocument({ mermaid, extend? }, request, options?) exportées par le module, sans élément"
   mermaid: "compatible Mermaid 11 (version vérifiée en test) ; un texte chargé tel quel est réécrit sans perte"
-  import_plantuml: "diagrammes de classes : class / abstract / interface / enum, membres, relations et cardinalités, packages (→ namespace), notes ; chaque construction non convertie produit un avertissement"
+  import_plantuml: "diagrammes de classes : class / abstract / interface / enum / annotation, stéréotypes, alias, génériques, extends / implements (→ relations), membres (y compris style Java : type devant le nom, « ; » finals), relations et cardinalités, packages (→ namespace), notes ; chaque construction non convertie produit un avertissement PLANTUML_UNSUPPORTED (ligne, motif) — jamais de perte silencieuse ; le tableau de correspondance est dans le README"
   export_svg: même rendu que le composant, sans interactivité, styles intégrés
+  standard:
+    version: "1"
+    methodes: "getExportCapabilities() et exportDiagram({ format, genre?, version?, options? }) ; types Export* et classe ExportError exportés par le module"
+    formats:
+      svg: "image/svg+xml, genre diagram (les deux genres dessinés), SVG 1.1 ; options margin (défaut 20, max 200), background (défaut #ffffff, « transparent » permis), theme (light | current)"
+      png: "image/png, genre diagram, octets Uint8Array ; options scale (défaut 2, bornes 1–4), margin, background, theme ; rastérisation hors écran, mêmes octets d'un appel à l'autre"
+      mermaid: "text/plain (.mmd), genres classDiagram | erDiagram — le genre effectif est celui du document chargé, un autre est refusé ; version 11 ; option withIds (défaut false)"
+      plantuml: "text/plain (.puml), genre class seulement (erDiagram refusé : EXPORT_GENRE_UNKNOWN), 1.2023+ ; option withIds (défaut false) ; lignes non comprises gardées en commentaire et signalées (EXPORT_LINE_SKIPPED)"
+    erreurs: "EXPORT_FORMAT_UNKNOWN, EXPORT_GENRE_UNKNOWN, EXPORT_VERSION_UNKNOWN, EXPORT_OPTION_INVALID, EXPORT_VIEW_UNKNOWN (jamais rendu : portée document), EXPORT_NO_DOCUMENT, EXPORT_FAILED ; valeur inconnue refusée, jamais remplacée par le défaut"
+    resultat: "{ format, genre, version, mediaType, filename (class.* ou er.* selon le genre), content, counts { exported, skipped } par catégorie (box, member, relation, note, line), warnings à codes stables } ; document vide : fichier valide + EXPORT_EMPTY"
+    capacites_fichier: "export-capabilities.json livré dans le paquet Python (urban_class.mount le sert), identique octet pour octet à getExportCapabilities()"
+    independance: "l'export est produit du modèle : élément jamais attaché, display:none ou hors écran rendent le même fichier ; aucun effet de bord sur le document"
 
 hors_perimetre:
   - réécriture Mermaid en Python

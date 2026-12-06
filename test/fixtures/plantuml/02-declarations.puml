@@ -1,0 +1,17 @@
+@startuml
+abstract class Forme {
+  {abstract} +aire() : double
+}
+interface Dessinable {
+  +dessiner()
+}
+enum Couleur {
+  ROUGE
+  VERT
+  BLEU
+}
+annotation Deprecie
+class Carre <<entity>>
+class "Service de paie" as Paie
+class Cache<K, V>
+@enduml

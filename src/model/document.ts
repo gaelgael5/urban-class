@@ -126,6 +126,23 @@ export function parseMemberText(text: string): ParsedMember {
 }
 
 /** Reconstruit le texte Mermaid d'un membre. */
+/** Jeton canonique de chaque type de relation class, `from` à
+ * gauche. */
+const CLASS_ARROW_TOKENS: Record<ClassRelationType, string> = {
+  inheritance: '--|>',
+  realization: '..|>',
+  composition: '*--',
+  aggregation: 'o--',
+  association: '-->',
+  dependency: '..>',
+  link: '--',
+  'link-dashed': '..'
+};
+
+const ER_CARDINALITIES: ErCardinality[] = [
+  'zero-or-one', 'exactly-one', 'zero-or-more', 'one-or-more'
+];
+
 export function memberTextOf(member: ParsedMember): string {
   const visibility = member.visibility ?? '';
   const classifier = member.classifier === 'static'
@@ -489,6 +506,19 @@ export class UrbanClassDocument {
     return this.#parsed.trailingNewline || text === '' ? text + '\n' : text;
   }
 
+  /** Le Mermaid pour un autre outil (contrat : exportMermaid) :
+   * `withIds: false` retire les commentaires d'identifiants
+   * `%% @…` ; le reste est le texte exact du document. */
+  exportMermaid(withIds: boolean): string {
+    const text = this.getMermaid();
+    if (withIds) {
+      return text;
+    }
+    const kept = text.split('\n')
+      .filter((line) => !/^\s*%%\s*@/.test(line));
+    return kept.join('\n');
+  }
+
   /** L'annexe, positions mémorisées comprises une fois le document
    * touché (une copie). */
   getExtend(): ClassExtend {
@@ -734,6 +764,179 @@ export class UrbanClassDocument {
     }
     this.touch();
     node.label = label;
+    node.dirty = true;
+  }
+
+  /** Modifie le type et les cardinalités d'une relation
+   * (update(id, { type, cardinality, identifying }), fenêtre de
+   * propriétés). Genre class : un changement de type réécrit la
+   * ligne en forme canonique `from ARROW to` ; sinon l'orientation
+   * écrite est conservée. Genre er : cardinalités et trait
+   * identifiant ; `type` n'y a pas de sens et est ignoré. */
+  setRelationShape(id: string, patch: {
+    type?: ClassRelationType;
+    cardinality?: { from?: string | null; to?: string | null };
+    identifying?: boolean;
+  }): void {
+    const node = this.#findRelation(id);
+    if (node === null) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `relation inconnue : ${ id }`, { id });
+    }
+    this.touch();
+    if (node.kind === 'relation') {
+      const type = patch.type ?? node.type;
+      if (CLASS_ARROW_TOKENS[type] === undefined) {
+        throw new UrbanClassError(
+          'PARSE_ERROR', `type de relation inconnu : ${ patch.type }`);
+      }
+      const straight = node.left === node.from;
+      const cardFrom = patch.cardinality !== undefined
+        && 'from' in patch.cardinality
+        ? patch.cardinality.from ?? null
+        : straight ? node.leftCard : node.rightCard;
+      const cardTo = patch.cardinality !== undefined
+        && 'to' in patch.cardinality
+        ? patch.cardinality.to ?? null
+        : straight ? node.rightCard : node.leftCard;
+      if (type !== node.type) {
+        // forme canonique : from à gauche, jeton du type
+        node.type = type;
+        node.arrow = CLASS_ARROW_TOKENS[type];
+        node.left = node.from;
+        node.right = node.to;
+        node.leftCard = cardFrom;
+        node.rightCard = cardTo;
+      } else {
+        node.leftCard = straight ? cardFrom : cardTo;
+        node.rightCard = straight ? cardTo : cardFrom;
+      }
+      node.dirty = true;
+      return;
+    }
+    const fromCard = (patch.cardinality?.from ?? node.fromCard
+    ) as ErCardinality;
+    const toCard = (patch.cardinality?.to ?? node.toCard
+    ) as ErCardinality;
+    if (!ER_CARDINALITIES.includes(fromCard)
+      || !ER_CARDINALITIES.includes(toCard)) {
+      throw new UrbanClassError(
+        'PARSE_ERROR', 'cardinalité er inconnue (zero-or-one,'
+        + ' exactly-one, zero-or-more, one-or-more)');
+    }
+    node.fromCard = fromCard;
+    node.toCard = toCard;
+    if (patch.identifying !== undefined) {
+      node.identifying = patch.identifying;
+    }
+    node.dirty = true;
+  }
+
+  /** Le nœud du membre de rang `rank` de la boîte `boxId` (même
+   * ordre que le modèle), null s'il n'existe pas. */
+  #memberNodeAt(
+    boxId: string,
+    rank: number
+  ): MemberNode | MemberLineNode | AttributeNode | null {
+    let count = 0;
+    let found: MemberNode | MemberLineNode | AttributeNode | null = null;
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        if (found !== null) {
+          return;
+        }
+        if (node.kind === 'namespace') {
+          walk(node.children);
+        } else if ((node.kind === 'class' || node.kind === 'entity')
+          && node.name === boxId) {
+          for (const child of node.children) {
+            if (child.kind === 'member' || child.kind === 'attribute') {
+              if (count === rank) {
+                found = child;
+                return;
+              }
+              count++;
+            }
+          }
+        } else if (node.kind === 'memberline' && node.target === boxId) {
+          if (count === rank) {
+            found = node;
+            return;
+          }
+          count++;
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+    return found;
+  }
+
+  /** Modifie un membre (class : visibilité, nom, type, paramètres,
+   * classificateur) ou un attribut d'entité (er : type, nom, clés,
+   * commentaire) — update(id, patch), fenêtre de propriétés. L'id
+   * `<boîte>#<rang>` ne change pas : le rang est stable. */
+  setMember(id: string, patch: {
+    visibility?: Member['visibility'];
+    name?: string;
+    type?: string | null;
+    parameters?: string | null;
+    classifier?: Member['classifier'];
+    keys?: string[];
+    comment?: string | null;
+  }): void {
+    const hash = id.indexOf('#');
+    const boxId = hash === -1 ? id : id.slice(0, hash);
+    const rank = hash === -1 ? -1 : Number(id.slice(hash + 1));
+    const node = Number.isInteger(rank) && rank >= 0
+      ? this.#memberNodeAt(boxId, rank)
+      : null;
+    if (node === null) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `membre inconnu : ${ id }`, { id });
+    }
+    if (patch.name !== undefined && patch.name.trim() === '') {
+      throw new UrbanClassError(
+        'PARSE_ERROR', 'membre sans nom', { id });
+    }
+    this.touch();
+    if (node.kind === 'attribute') {
+      if (patch.type !== undefined) {
+        node.type = patch.type === null || patch.type === ''
+          ? 'string'
+          : patch.type;
+      }
+      if (patch.name !== undefined) {
+        node.name = patch.name;
+      }
+      if (patch.keys !== undefined) {
+        node.keys = patch.keys.filter((key) =>
+          [ 'PK', 'FK', 'UK' ].includes(key));
+      }
+      if (patch.comment !== undefined) {
+        node.comment = patch.comment === '' ? null : patch.comment;
+      }
+      node.dirty = true;
+      return;
+    }
+    const current = parseMemberText(node.text);
+    const merged: ParsedMember = {
+      kind: current.kind,
+      visibility: patch.visibility !== undefined
+        ? patch.visibility
+        : current.visibility,
+      name: patch.name ?? current.name,
+      type: patch.type !== undefined
+        ? (patch.type === '' ? null : patch.type)
+        : current.type,
+      parameters: patch.parameters !== undefined
+        ? patch.parameters
+        : current.parameters,
+      classifier: patch.classifier !== undefined
+        ? patch.classifier
+        : current.classifier
+    };
+    merged.kind = merged.parameters !== null ? 'method' : 'attribute';
+    node.text = memberTextOf(merged);
     node.dirty = true;
   }
 
@@ -1053,18 +1256,8 @@ export class UrbanClassDocument {
     const to = this.#resolveEnd(spec.to, boxes);
     if (this.#parsed.genre === 'class') {
       /** Jeton canonique de chaque type, `from` à gauche. */
-      const TOKENS: Record<ClassRelationType, string> = {
-        inheritance: '--|>',
-        realization: '..|>',
-        composition: '*--',
-        aggregation: 'o--',
-        association: '-->',
-        dependency: '..>',
-        link: '--',
-        'link-dashed': '..'
-      };
       const type = spec.type ?? 'association';
-      const arrow = TOKENS[type];
+      const arrow = CLASS_ARROW_TOKENS[type];
       if (arrow === undefined) {
         throw new UrbanClassError(
           'PARSE_ERROR', `type de relation inconnu : ${ spec.type }`);
@@ -1091,9 +1284,7 @@ export class UrbanClassDocument {
       this.#parsed.nodes.push(node);
       return id;
     }
-    const CARDS: ErCardinality[] = [
-      'zero-or-one', 'exactly-one', 'zero-or-more', 'one-or-more'
-    ];
+    const CARDS = ER_CARDINALITIES;
     // défauts du contrat : exactly-one → zero-or-more
     const fromCard = (spec.cardinality?.from ?? 'exactly-one'
     ) as ErCardinality;

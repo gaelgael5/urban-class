@@ -1,0 +1,13 @@
+@startuml
+interface Moteur {
+  TestReport run(Task, Device);
+}
+class Runner implements Moteur,Cycle{
+  +protected Result run(Task task)
+  void execute(Run) throws Exception;
+  List<String> chemins = new ArrayList<>();
+}
+class Scanner extends Runner {}
+class Executeur{}
+Scanner -> Executeur
+@enduml

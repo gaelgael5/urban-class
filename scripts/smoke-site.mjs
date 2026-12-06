@@ -468,6 +468,59 @@ server.listen(0, async () => {
     check('« Réorganiser » range tout le diagramme et écrit chaque'
       + ' position dans l’annexe', true);
 
+    // exports au standard urban-* : les boutons existent,
+    // exportDiagram rend un vrai PNG de l'exemple entité-relation
+    // chargé, et refuse PlantUML pour ce genre (code stable)
+    const exports_ = await page.evaluate(async () => {
+      const editor = document.getElementById('editeur');
+      const png = await editor.exportDiagram({ format: 'png' });
+      const refused = await editor.exportDiagram({ format: 'plantuml' })
+        .then(() => null, (error) => error.code);
+      return {
+        buttons: [ 'dl-puml', 'dl-svg', 'dl-png' ]
+          .every((id) => document.getElementById(id) !== null),
+        png: png.content instanceof Uint8Array
+          && png.content[0] === 0x89 && png.content[1] === 0x50
+          && png.filename === 'er.png',
+        refused
+      };
+    });
+    check('les boutons .puml / .svg / .png sont là', exports_.buttons);
+    check('exportDiagram rend un vrai PNG (signature, nom er.png)',
+      exports_.png);
+    check('PlantUML refusé sur un erDiagram (EXPORT_GENRE_UNKNOWN)',
+      exports_.refused === 'EXPORT_GENRE_UNKNOWN');
+
+    // import PlantUML : « Fichier local… » accepte un .puml, le
+    // convertit (importPlantUml) et remplace le diagramme chargé
+    await page.setInputFiles('#fichier-local', {
+      name: 'facturation.puml',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(`@startuml
+interface Payable {
+  +total() : Decimal
+}
+class Facture implements Payable {
+  +Decimal montant
+}
+skinparam handwritten true
+Facture --> Client : adressée à
+@enduml
+`)
+    });
+    await page.waitForFunction(() =>
+      (document.getElementById('source-mermaid')?.textContent ?? '')
+        .includes('classDiagram'));
+    const importedMermaid = await textOf('source-mermaid');
+    check('« Fichier local… » importe un .puml (importPlantUml)',
+      importedMermaid.includes('<<interface>>')
+      && importedMermaid.includes('Facture ..|> Payable')
+      && importedMermaid.includes('Facture --> Client : adressée à'));
+    check('l’import signale ce qui n’est pas converti (skinparam)',
+      (await textOf('messages')).includes('1 avertissement'));
+    check('le modèle repasse au genre class',
+      (await textOf('modele')).includes('"genre": "class"'));
+
     check('aucune erreur JavaScript', pageErrors.length === 0);
     if (pageErrors.length > 0) {
       console.log('   erreurs :', pageErrors.slice(0, 3).join(' // '));

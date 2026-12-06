@@ -1,0 +1,11 @@
+@startuml
+class Animal {
+  +String nom
+  +int age
+  +manger() void
+}
+class Chien {
+  +aboyer() void
+}
+Animal <|-- Chien
+@enduml

@@ -1,0 +1,9 @@
+@startuml
+class Serveur
+note right of Serveur : redémarre chaque nuit
+note "règle commune" as N1
+note left of Serveur
+  sauvegardé toutes
+  les heures
+end note
+@enduml
