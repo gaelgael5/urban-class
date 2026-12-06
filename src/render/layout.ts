@@ -410,14 +410,24 @@ export function layoutDiagram(
   const computed = new Map<string, Position>();
   const placed: Rect[] = [];
   const unplaced: string[] = [];
+  // une position négative reste telle quelle dans l'annexe ; comme le
+  // viewBox part de 0,0, tout le dessin glisse d'autant du côté opposé
+  // à l'affichage : pousser une boîte contre le bord haut ou gauche
+  // pousse le reste du diagramme au lieu de bloquer
+  let shiftX = 0;
+  let shiftY = 0;
+  for (const id of boxes.keys()) {
+    const position = positions.get(id);
+    if (position !== undefined) {
+      shiftX = Math.max(shiftX, -position.x);
+      shiftY = Math.max(shiftY, -position.y);
+    }
+  }
   for (const [ id, box ] of boxes) {
     const position = positions.get(id);
     if (position !== undefined) {
-      // une position négative reste telle quelle dans l'annexe, mais
-      // la boîte est ramenée dans le dessin (le viewBox part de 0,0)
-      // sans que les autres bougent
-      box.rect.x = Math.max(0, position.x);
-      box.rect.y = Math.max(0, position.y);
+      box.rect.x = position.x + shiftX;
+      box.rect.y = position.y + shiftY;
       box.pinned = true;
       placed.push(box.rect);
     } else {

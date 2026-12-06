@@ -6,6 +6,16 @@ une rupture du contrat est une version majeure).
 
 ## [Non publié]
 
+### Pousser contre le bord haut ou gauche ne bloque plus
+
+- Déplacer une boîte au-delà du bord haut ou gauche de la surface ne
+  bute plus sur le bord : la position écrite dans l'annexe devient
+  négative (comme avant), et à l'affichage **tout le dessin glisse du
+  côté opposé** — la boîte poussée reste au bord, le reste du
+  diagramme est poussé. Les positions des autres boîtes ne sont pas
+  réécrites dans l'annexe. Contrat amendé
+  (`comportements.deplacement.hors_zone`).
+
 ### Sélection au lasso, fenêtre de propriétés, textEditor, marqueur de lien
 (suite et fin du ticket « Sélection, propriétés et références
 (reprise d'urban-sequence) »)

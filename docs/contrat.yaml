@@ -249,7 +249,7 @@ comportements:
   deplacement:
     geste: "appui sur une boîte (hors poignée de lien) puis glissement : la boîte suit, aimantée sur grid, ses relations se retracent en direct ; une sélection multiple se déplace d'un bloc ; Échap pendant le glissement annule ; un seul urban-class-change au relâchement"
     clavier: flèches = un pas de grille ; Maj + flèches = 4 pas
-    hors_zone: "une boîte peut être déposée hors de la zone visible (la zone s'agrandit, rien n'est rogné) ; une position négative est acceptée dans l'annexe et ramenée dans le dessin à l'affichage, sans réécrire les autres positions"
+    hors_zone: "une boîte peut être déposée hors de la zone visible (la zone s'agrandit, rien n'est rogné) ; une position négative est acceptée dans l'annexe, sans réécrire les autres positions ; à l'affichage, tout le dessin glisse d'autant du côté opposé : rien ne bloque contre le bord haut ou gauche, pousser encore pousse le reste du diagramme"
     readonly: pas de déplacement
   trace:
     geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien"

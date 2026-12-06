@@ -1672,8 +1672,9 @@ describe('déplacer une boîte (glisser-déposer et clavier, contrat :'
     expect(element.getSource()).toEqual(before);
   });
 
-  it('une position négative est gardée dans l’annexe mais ramenée'
-    + ' dans le dessin, sans réécrire les autres', async () => {
+  it('une position négative est gardée dans l’annexe sans réécrire'
+    + ' les autres ; à l’affichage tout le dessin glisse du côté'
+    + ' opposé', async () => {
     const element = mount();
     await ready(element);
     element.moveTo('Commande', { x: 200, y: 16 });
@@ -1683,7 +1684,23 @@ describe('déplacer une boîte (glisser-déposer et clavier, contrat :'
     expect(items.Commande.position).toEqual({ x: 200, y: 16 });
     await expect.poll(() => boxAt(element, 'Client'))
       .toEqual({ x: 0, y: 0 });
-    expect(boxAt(element, 'Commande')).toEqual({ x: 200, y: 16 });
+    expect(boxAt(element, 'Commande')).toEqual({ x: 264, y: 40 });
+  });
+
+  it('pousser au-delà du bord haut ou gauche ne bloque pas : la'
+    + ' position écrite devient négative et le reste du diagramme'
+    + ' est poussé du côté opposé', async () => {
+    const element = mount();
+    await ready(element);
+    element.moveTo('Client', { x: 16, y: 16 });
+    element.moveTo('Commande', { x: 240, y: 120 });
+    drag(element, 'Client', -64, -48);
+    const items = element.getSource().extend.items;
+    expect(items.Client.position).toEqual({ x: -48, y: -32 });
+    expect(items.Commande.position).toEqual({ x: 240, y: 120 });
+    await expect.poll(() => boxAt(element, 'Client'))
+      .toEqual({ x: 0, y: 0 });
+    expect(boxAt(element, 'Commande')).toEqual({ x: 288, y: 152 });
   });
 
   it('grid=0 : le déplacement est au pixel près', async () => {
