@@ -671,18 +671,19 @@ describe('sélection au clic', () => {
       expect(element.getSelection()).toEqual([]);
     });
 
-  it('select() programmatique surligne sans émettre', async () => {
-    const element = mount();
-    await ready(element);
-    let emitted = 0;
-    element.addEventListener('urban-class-select', () => emitted++);
-    element.select([ 'Commande' ]);
-    expect(element.getSelection().map((item) => item.id))
-      .toEqual([ 'Commande' ]);
-    expect(emitted).toBe(0);
-    await expect.poll(() => element.shadowRoot.innerHTML)
-      .toContain('data-selected');
-  });
+  it('select() programmatique surligne et émet comme un clic',
+    async () => {
+      const element = mount();
+      await ready(element);
+      let emitted = 0;
+      element.addEventListener('urban-class-select', () => emitted++);
+      expect(element.select([ 'Commande' ])).toBe(true);
+      expect(element.getSelection().map((item) => item.id))
+        .toEqual([ 'Commande' ]);
+      expect(emitted).toBe(1);
+      await expect.poll(() => element.shadowRoot.innerHTML)
+        .toContain('data-selected');
+    });
 });
 
 describe('tracé de relation (contrat : urban-class-connect,'

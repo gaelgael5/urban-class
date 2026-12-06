@@ -270,6 +270,40 @@ export type TextEditorDelegate = (
   }
 ) => () => void;
 
+/** Un résultat de search(texte) : une boîte ou une relation du
+ * diagramme, telle que select la prend. */
+export interface ObjectMatch {
+  /** Identifiant de l'élément : nom Mermaid d'une boîte, `r-…` d'une
+   * relation — celui que select et update prennent. */
+  id: string;
+  /** Libellé : le nom dessiné (libellé de la boîte ou de la
+   * relation), ou l'identifiant pour un objet sans nom. */
+  label: string;
+}
+
+/** Un objet proposé au délégué search. */
+export interface SearchCandidate extends ObjectMatch {
+  /** Verdict de la recherche du composant : son libellé contient le
+   * texte. */
+  trouve: boolean;
+  /** Données vivantes de l'objet : la boîte ou la relation telle que
+   * getModel() la rend au moment de l'appel (modifications de la
+   * session et contenu résolu compris). Une relation porte `from` et
+   * `to`. */
+  objet: Box | Relation;
+}
+
+/** Délégué search (contrat : delegues) : reçoit le texte et TOUS les
+ * objets du diagramme, rend les identifiants à garder, dans l'ordre
+ * voulu. */
+export type SearchDelegate = (
+  texte: string,
+  candidats: SearchCandidate[]
+) => Promise<string[]> | string[];
+
+/** Délégués facultatifs (propriété delegates de l'élément). */
 export interface UrbanClassDelegates {
   textEditor?: TextEditorDelegate;
+  schemaResolver?: SchemaResolverDelegate;
+  search?: SearchDelegate;
 }

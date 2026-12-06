@@ -17,9 +17,12 @@ import {
   type Item,
   type ItemTool,
   type Member,
+  type ObjectMatch,
   type Position,
   type SchemaResolverDelegate,
+  type SearchCandidate,
   type TextEditorDelegate,
+  type UrbanClassDelegates,
   type ZoomMode
 } from '../contract/types.ts';
 import type {
@@ -43,6 +46,7 @@ import { UrbanClassDocument } from '../model/document.ts';
 import { emptyExtend, normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
 import { sanitizeName } from '../model/names.ts';
+import { searchableObjects, splitMatches } from '../model/search.ts';
 import {
   contentFromSchema, type ResolvedContent
 } from '../model/reference.ts';
@@ -1279,11 +1283,9 @@ export class UrbanClassElement extends HTMLElement {
   /** Outil de la boîte à outils intégrée armé (le prochain geste sur
    * le dessin l'applique), ou null. */
   #armed: ToolboxTool | null = null;
-  /** Délégué de résolution des boîtes `contenu: reference`. */
-  #schemaResolver: SchemaResolverDelegate | null = null;
-  /** Délégué d'édition de la description Markdown (contrat :
-   * delegues.textEditor) ; null : zone de texte par défaut. */
-  #textEditor: TextEditorDelegate | null = null;
+  /** Délégués facultatifs de l'hôte (contrat : delegues) —
+   * textEditor, schemaResolver, search ; lus au moment de servir. */
+  #delegates: UrbanClassDelegates = {};
   /** Fenêtre de propriétés intégrée ouverte : id et coordonnées
    * contenu (zoom appliqué), null : fermée. */
   #propsWindow: { id: string; x: number; y: number } | null = null;
@@ -1410,28 +1412,56 @@ export class UrbanClassElement extends HTMLElement {
     this.setAttribute('undo-depth', String(value));
   }
 
+  /** Délégués facultatifs (contrat : proprietes.delegates) :
+   * `{ textEditor?, schemaResolver?, search? }`, comme urban-sequence.
+   * Chaque délégué est lu au moment de servir ; changer de
+   * schemaResolver relance la résolution des boîtes marquées. */
+  get delegates(): UrbanClassDelegates {
+    return this.#delegates;
+  }
+
+  set delegates(value: UrbanClassDelegates | null) {
+    const resolver = this.schemaResolver;
+    this.#delegates = value !== null && typeof value === 'object'
+      ? value : {};
+    this.#render();
+    if (this.schemaResolver !== resolver) {
+      this.#syncReferences({ force: true });
+    }
+  }
+
   /** Délégué facultatif (contrat : delegues.schemaResolver), posé une
    * fois par l'hôte : résout la `reference` d'annexe d'une boîte
-   * marquée `contenu: reference` en objet JSON Schema. */
+   * marquée `contenu: reference` en objet JSON Schema. Raccourci de
+   * delegates.schemaResolver. */
   get schemaResolver(): SchemaResolverDelegate | null {
-    return this.#schemaResolver;
+    const resolver = this.#delegates.schemaResolver;
+    return typeof resolver === 'function' ? resolver : null;
+  }
+
+  set schemaResolver(value: SchemaResolverDelegate | null) {
+    this.#delegates = {
+      ...this.#delegates,
+      schemaResolver: typeof value === 'function' ? value : undefined
+    };
+    this.#syncReferences({ force: true });
   }
 
   /** Délégué facultatif (contrat : delegues.textEditor), posé par
    * l'hôte pour éditer la description Markdown dans la fenêtre de
-   * propriétés ; absent, une zone de texte simple le remplace. */
+   * propriétés ; absent, une zone de texte simple le remplace.
+   * Raccourci de delegates.textEditor. */
   get textEditor(): TextEditorDelegate | null {
-    return this.#textEditor;
+    const editor = this.#delegates.textEditor;
+    return typeof editor === 'function' ? editor : null;
   }
 
   set textEditor(value: TextEditorDelegate | null) {
-    this.#textEditor = typeof value === 'function' ? value : null;
+    this.#delegates = {
+      ...this.#delegates,
+      textEditor: typeof value === 'function' ? value : undefined
+    };
     this.#render();
-  }
-
-  set schemaResolver(value: SchemaResolverDelegate | null) {
-    this.#schemaResolver = typeof value === 'function' ? value : null;
-    this.#syncReferences({ force: true });
   }
 
   /** Outils d'objet injectés par l'hôte (contrat :
@@ -1645,7 +1675,7 @@ export class UrbanClassElement extends HTMLElement {
       return;
     }
     this.#render();
-    const resolver = this.#schemaResolver;
+    const resolver = this.schemaResolver;
     const failed: string[] = [];
     if (resolver === null) {
       for (const box of marked) {
@@ -1918,7 +1948,7 @@ export class UrbanClassElement extends HTMLElement {
           }
           : null,
         props: this.#propsWindowView(model),
-        textEditor: this.#textEditor,
+        textEditor: this.textEditor,
         canUndo: this.canUndo,
         canRedo: this.canRedo,
         hasSelection: this.#selection.length > 0
@@ -3306,55 +3336,134 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
-  /** Sélection programmatique (contrat : select) : une liste
-   * d'identifiants ou un identifiant seul ; surligne sans émettre
-   * urban-class-select. */
-  select(ids: string | string[]): void {
+  /** Sélection programmatique (contrat : select) : un identifiant,
+   * ou une liste. Sélectionne comme un clic — émet urban-class-select
+   * (sans ouvrir la petite fenêtre) — et amène la sélection dans
+   * l'écran sans changer le zoom. Rend false, sans rien changer, si un
+   * identifiant est inconnu ou qu'aucun diagramme n'est chargé ; ne
+   * modifie jamais le document (lecture seule comprise). */
+  select(ids: string | string[]): boolean {
     const list = typeof ids === 'string' ? [ ids ] : ids;
-    const known = new Set(this.#itemsNow().map((item) => item.id));
-    for (const id of list) {
-      if (!known.has(id)) {
-        throw new UrbanClassError(
-          'UNKNOWN_ID', `élément inconnu : ${ id }`, { id });
-      }
+    if (!Array.isArray(list)
+      || list.some((id) => typeof id !== 'string')) {
+      throw new TypeError(
+        'select : un identifiant (chaîne) ou une liste d\'identifiants');
     }
-    // programmatique : surligne sans émettre urban-class-select
-    this.#setSelection(list, { emit: false });
+    if (this.#doc === null) {
+      return false;
+    }
+    const known = new Set(this.#itemsNow().map((item) => item.id));
+    if (!list.every((id) => known.has(id))) {
+      return false;
+    }
+    const unique = [ ...new Set(list) ];
+    this.#setSelection(unique, { emit: true });
+    this.#revealSelection();
+    return true;
   }
 
-  /** Recherche par nom (contrat : search) : sous-chaîne insensible à
-   * la casse et aux accents, dans l'identifiant et le libellé de
-   * chaque élément sélectionnable ; ne modifie ni le document ni la
-   * sélection. */
-  search(text: string): Array<{ id: string; label: string }> {
-    const fold = (value: string): string => value
-      .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
-      .toLowerCase();
-    const needle = fold(text.trim());
-    if (needle === '') {
+  /** Amène les éléments sélectionnés dans la zone visible, zoom
+   * inchangé : le défilement bouge le moins possible. Après le dessin
+   * (requestAnimationFrame), le surlignage venant d'être rendu. */
+  #revealSelection(): void {
+    requestAnimationFrame(() => {
+      const shadow = this.shadowRoot;
+      const scroller = shadow?.querySelector('.urban-class-scroll');
+      if (shadow === null || !(scroller instanceof HTMLElement)
+        || this.#selection.length === 0) {
+        return;
+      }
+      let box: { left: number; top: number; right: number;
+        bottom: number } | null = null;
+      for (const id of this.#selection) {
+        const nodes = shadow.querySelectorAll(
+          `[data-item-id="${ CSS.escape(id) }"]`);
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) {
+            continue;
+          }
+          box = box === null
+            ? { left: rect.left, top: rect.top,
+              right: rect.right, bottom: rect.bottom }
+            : { left: Math.min(box.left, rect.left),
+              top: Math.min(box.top, rect.top),
+              right: Math.max(box.right, rect.right),
+              bottom: Math.max(box.bottom, rect.bottom) };
+        }
+      }
+      if (box === null) {
+        return;
+      }
+      const view = scroller.getBoundingClientRect();
+      const margin = 16;
+      const left = view.left + scroller.clientLeft;
+      const top = view.top + scroller.clientTop;
+      const shift = (start: number, end: number, from: number,
+        size: number): number => {
+        if (start < from + margin) {
+          return start - from - margin;
+        }
+        if (end > from + size - margin) {
+          // plus grand que la zone : le début reste visible
+          return Math.min(end - from - size + margin,
+            start - from - margin);
+        }
+        return 0;
+      };
+      scroller.scrollLeft += shift(box.left, box.right, left,
+        scroller.clientWidth);
+      scroller.scrollTop += shift(box.top, box.bottom, top,
+        scroller.clientHeight);
+    });
+  }
+
+  /** Recherche par libellé (contrat : search) : rend les boîtes et
+   * relations dont le libellé contient le texte (casse, accents et
+   * espaces répétés ignorés) — d'abord celles dont le libellé commence
+   * par le texte, puis les autres, chaque groupe par ordre alphabétique
+   * du libellé puis de l'identifiant ; texte vide : toutes. Avec le
+   * délégué search, l'hôte reçoit TOUS les objets et choisit ce qui
+   * est rendu. Lecture seule : ni document, ni sélection, ni
+   * événement. */
+  async search(texte: string): Promise<ObjectMatch[]> {
+    if (typeof texte !== 'string') {
+      throw new TypeError('search : le texte doit être une chaîne');
+    }
+    const model = this.#modelNow();
+    if (model === null) {
       return [];
     }
-    const labelOf = (item: Item): string => {
-      switch (item.kind) {
-        case 'class':
-        case 'entity':
-          return item.label;
-        case 'attribute':
-        case 'method':
-          return item.name;
-        case 'relation':
-          return item.label !== ''
-            ? item.label
-            : `${ item.from } → ${ item.to }`;
-        case 'note':
-          return item.text;
+    // instantané : candidats et libellés du moment de l'appel
+    const objects = searchableObjects(model);
+    const { found, others } = splitMatches(objects, texte);
+    const delegate = this.#delegates.search;
+    if (typeof delegate !== 'function') {
+      return found.map(({ id, label }) => ({ id, label }));
+    }
+    const candidats: SearchCandidate[] = [
+      ...found.map(({ id, label, objet }) =>
+        ({ id, label, trouve: true, objet })),
+      ...others.map(({ id, label, objet }) =>
+        ({ id, label, trouve: false, objet }))
+    ];
+    const kept: unknown = await delegate(texte, candidats);
+    if (!Array.isArray(kept)
+      || kept.some((id) => typeof id !== 'string')) {
+      throw new TypeError(
+        'le délégué search doit rendre un tableau de chaînes');
+    }
+    const byId = new Map(objects.map((object) => [ object.id, object ]));
+    const result: ObjectMatch[] = [];
+    const seen = new Set<string>();
+    for (const id of kept as string[]) {
+      const object = byId.get(id);
+      if (object !== undefined && !seen.has(id)) {
+        seen.add(id);
+        result.push({ id, label: object.label });
       }
-    };
-    return this.#itemsNow()
-      .map((item) => ({ id: item.id, label: labelOf(item) }))
-      .filter((entry) => fold(entry.id).includes(needle)
-        || fold(entry.label).includes(needle));
+    }
+    return result;
   }
 
   /** Clic dans le dessin : id de l'élément le plus proche, ou null
