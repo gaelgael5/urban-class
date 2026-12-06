@@ -1,6 +1,6 @@
 {
   "name": "urban-class",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "Class and entity-relationship diagram editor web component (<urban-class>), stored as pure Mermaid plus a .extend.yaml annex.",
   "type": "module",
   "license": "MIT",

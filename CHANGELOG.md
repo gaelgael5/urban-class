@@ -4,13 +4,13 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
-## [Non publié]
+## [1.0.0] — 2026-12-06
 
 ### Délégué search, search asynchrone, select aligné sur la famille urban-*
 
 **Rupture du contrat** : `search` et `select` changent de forme et de
-sens (détail ci-dessous). Selon la règle semver du contrat, la
-prochaine publication est une version majeure.
+sens (détail ci-dessous) — d'où la version majeure, selon la règle
+semver du contrat.
 
 - **Délégué `search(texte, candidats)`** (même contrat que les autres
   composants urban-*) : l'hôte reprend la main sur la recherche, par
