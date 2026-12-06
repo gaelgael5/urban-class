@@ -790,7 +790,7 @@ describe('tracé de relation (contrat : urban-class-connect,'
     pointer('pointermove', target, { clientX: 60, clientY: 60 });
     await expect.poll(() => scroller.classList
       .contains('urban-class-connect-target')).toBe(true);
-    expect(getComputedStyle(target).cursor).toBe('alias');
+    expect(getComputedStyle(target).cursor).toBe('copy');
     // relâché dans le vide : curseur normal, rien n'est inséré
     const before = element.getModel().relations.length;
     pointer('pointerup', scroller, vide);

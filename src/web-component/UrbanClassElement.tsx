@@ -367,7 +367,8 @@ const STYLE = `
 }
 .urban-class-scroll.urban-class-connect-target,
 .urban-class-scroll.urban-class-connect-target * {
-  cursor: alias;
+  /* le même curseur que le dépôt d'un objet (le petit + vert) */
+  cursor: copy;
 }
 .urban-class-diagram g[data-selected] > rect {
   stroke: var(--uc-accent);
