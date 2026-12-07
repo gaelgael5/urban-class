@@ -208,11 +208,25 @@ export interface ConnectDetail {
   apply: (relation: Partial<Relation>) => void;
 }
 
+/** Les actions qu'une demande urban-class-request peut porter : les
+ * méthodes d'édition de structure de l'élément. */
+export type RequestAction = 'insertBox' | 'insertMember'
+  | 'insertRelation' | 'insertNote' | 'update' | 'updateDiagram'
+  | 'remove';
+
 /** detail de urban-class-request (structure=host). */
 export interface RequestDetail {
-  action: 'insertBox' | 'insertMember' | 'insertRelation' | 'insertNote'
-    | 'update' | 'remove';
+  action: RequestAction;
+  /** Les arguments de la méthode `action` (une copie) : l'objet passé
+   * pour insertBox, insertRelation, insertNote et updateDiagram ;
+   * `{ id, patch }` pour update, `{ boxId, member, index? }` pour
+   * insertMember, `{ ids }` pour remove. */
   args: Record<string, unknown>;
+  /** Fait exécuter la demande par le composant, comme en
+   * structure=component (une action annulable, urban-class-change) ;
+   * rend ce que la méthode rend. Une seule fois : les appels suivants
+   * ne font rien et rendent undefined. */
+  apply: () => unknown;
 }
 
 /** Modes de zoom (contrat : proprietes.zoom). */

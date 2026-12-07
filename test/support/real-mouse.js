@@ -9,7 +9,8 @@
  * tenant compte de la position et de l'échelle de l'iframe.
  *
  * actions : [{ type: 'move' | 'down' | 'up' | 'dblclick', x, y, steps? }
- *            | { type: 'key-down' | 'key-up', key }]
+ *            | { type: 'key-down' | 'key-up' | 'press', key }
+ *            | { type: 'type', text }]
  */
 export async function realMouse(context, actions, viewportWidth) {
   if (context.provider.name !== 'playwright') {
@@ -26,6 +27,10 @@ export async function realMouse(context, actions, viewportWidth) {
       await keyboard.down(action.key);
     } else if (action.type === 'key-up') {
       await keyboard.up(action.key);
+    } else if (action.type === 'press') {
+      await keyboard.press(action.key);
+    } else if (action.type === 'type') {
+      await keyboard.type(action.text);
     } else {
       const [ x, y ] = at(action);
       await mouse.move(x, y, { steps: action.steps ?? 1 });

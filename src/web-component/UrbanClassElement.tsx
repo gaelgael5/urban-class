@@ -5,6 +5,7 @@ import {
   CHANGE_EVENT,
   CONNECT_EVENT,
   HISTORY_EVENT,
+  REQUEST_EVENT,
   RESOLVED_EVENT,
   SELECT_EVENT,
   TOOL_EVENT,
@@ -19,6 +20,8 @@ import {
   type Member,
   type ObjectMatch,
   type Position,
+  type RequestAction,
+  type RequestDetail,
   type SchemaResolverDelegate,
   type SearchCandidate,
   type TextEditorDelegate,
@@ -45,13 +48,14 @@ import {
 import { UrbanClassDocument } from '../model/document.ts';
 import { emptyExtend, normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
+import { parseMemberInput } from '../model/members.ts';
 import { sanitizeName } from '../model/names.ts';
 import { searchableObjects, splitMatches } from '../model/search.ts';
 import {
   contentFromSchema, type ResolvedContent
 } from '../model/reference.ts';
 import {
-  FONT_SIZE, NAME_FONT_SIZE, layoutDiagram, type Layout
+  FONT_SIZE, NAME_FONT_SIZE, layoutDiagram, memberLineRect, type Layout
 } from '../render/layout.ts';
 import { createMeasurer } from '../render/measure.ts';
 import {
@@ -298,6 +302,10 @@ const STYLE = `
   margin-top: 6px;
   color: var(--uc-muted);
 }
+.urban-class-inline.urban-class-inline-invalid {
+  border-color: #9c2b2b;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #9c2b2b 25%, transparent);
+}
 .urban-class-inline {
   position: absolute;
   box-sizing: border-box;
@@ -324,6 +332,10 @@ const STYLE = `
   touch-action: none;
 }
 .urban-class-diagram .uc-tools-toggle { cursor: pointer; }
+.urban-class-diagram .uc-add-member { display: none; cursor: pointer; }
+.urban-class-diagram g[data-selected] + .uc-affordances .uc-add-member {
+  display: inline;
+}
 .urban-class-diagram g[data-item-id]:hover + .uc-affordances,
 .urban-class-diagram g[data-selected] + .uc-affordances,
 .urban-class-diagram .uc-affordances:hover { opacity: 1; }
@@ -418,9 +430,34 @@ interface SourceError {
 /** Éditeur sur place : libellé d'une boîte, texte d'une note
  * (double-clic) ou nom d'une boîte posée depuis la boîte à outils,
  * positionné sur le dessin aux coordonnées écran. */
+/** Ce que vise l'édition sur place : libellé ou nom d'une boîte,
+ * texte d'une note, ligne d'un membre, ou ligne à ajouter sous une
+ * boîte (id : celui de la boîte). */
+type InlineTarget = 'label' | 'name' | 'text' | 'member' | 'new-member';
+
+/** Une modification de structure, telle qu'elle part en
+ * urban-class-request en structure=host : l'action, ses arguments et
+ * de quoi l'exécuter (apply). */
+interface StructureRequest {
+  action: RequestAction;
+  args: Record<string, unknown>;
+  run: () => unknown;
+}
+
+/** Édition sur place en cours. `seq` numérote les éditions (un champ
+ * remplacé ne valide plus rien) ; `invalid` : motif d'un texte refusé. */
+interface InlineState {
+  id: string;
+  target: InlineTarget;
+  seq: number;
+  invalid: string | null;
+}
+
 interface InlineEditView {
   id: string;
-  target: 'label' | 'name' | 'text';
+  target: InlineTarget;
+  /** Numéro de l'édition : un champ remplacé ne valide plus rien. */
+  seq: number;
   value: string;
   x: number;
   y: number;
@@ -428,6 +465,9 @@ interface InlineEditView {
   height: number;
   fontSize: number;
   bold: boolean;
+  mono: boolean;
+  /** Texte refusé : le motif (champ signalé), null sinon. */
+  invalid: string | null;
 }
 
 /** Flèche provisoire d'un tracé de relation en cours, en
@@ -876,8 +916,10 @@ interface ViewProps {
   ) => void;
   onEscape: () => void;
   onEdit: (id: string | null) => void;
-  onInlineCommit: (value: string) => void;
+  onInlineCommit: (value: string, via: 'enter' | 'blur', seq: number) => void;
   onInlineCancel: () => void;
+  onAddMember: (boxId: string) => void;
+  onMoveMember: (step: -1 | 1) => void;
   onCanvasDown: (event: React.PointerEvent) => void;
   onCanvasMove: (event: React.PointerEvent) => void;
   onCanvasUp: (event: React.PointerEvent) => void;
@@ -898,7 +940,7 @@ interface ViewProps {
 
 function View({
   state, onSourceInput, onZoom, onPick, onEscape, onEdit,
-  onInlineCommit, onInlineCancel, onCanvasDown, onCanvasMove,
+  onInlineCommit, onInlineCancel, onAddMember, onMoveMember, onCanvasDown, onCanvasMove,
   onCanvasUp, onCanvasCancel, onNudge, onToolsToggle, onTool, onUndo,
   onRedo, onToolboxAction, onPlace, onDeleteSelection, onAutoLayout,
   onApply, onDescription, onCloseProps
@@ -1024,6 +1066,13 @@ function View({
             onDeleteSelection();
             return;
           }
+          if (event.altKey && !state.readOnly
+            && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            // Alt + ↑ / ↓ : monte ou descend le membre sélectionné
+            event.preventDefault();
+            onMoveMember(event.key === 'ArrowUp' ? -1 : 1);
+            return;
+          }
           const step = ARROW_STEPS[event.key];
           if (step !== undefined && !state.readOnly
             && state.hasSelection) {
@@ -1055,6 +1104,12 @@ function View({
             .closest?.('[data-tools-for]');
           if (toggle !== null && toggle !== undefined) {
             onToolsToggle(toggle.getAttribute('data-tools-for') ?? '');
+            return;
+          }
+          const add = (event.target as Element)
+            .closest?.('[data-add-member-for]');
+          if (add !== null && add !== undefined) {
+            onAddMember(add.getAttribute('data-add-member-for') ?? '');
             return;
           }
           if (armed === 'box' || armed === 'note') {
@@ -1101,17 +1156,23 @@ function View({
         >
         {state.inline !== null && (
           <input
-            key={`${ state.inline.id }:${ state.inline.target }`}
-            className="urban-class-inline"
+            key={`${ state.inline.id }:${ state.inline.target }:${
+              state.inline.seq }`}
+            className={'urban-class-inline'
+              + (state.inline.invalid !== null
+                ? ' urban-class-inline-invalid' : '')}
             defaultValue={state.inline.value}
             aria-label="Édition sur place"
+            aria-invalid={state.inline.invalid !== null}
+            title={state.inline.invalid ?? undefined}
             style={{
               left: state.inline.x,
               top: state.inline.y,
               width: state.inline.width,
               height: state.inline.height,
               fontSize: state.inline.fontSize,
-              fontWeight: state.inline.bold ? 700 : 400
+              fontWeight: state.inline.bold ? 700 : 400,
+              fontFamily: state.inline.mono ? 'var(--uc-mono)' : undefined
             }}
             ref={(node) => {
               if (node !== null && node.getRootNode() instanceof ShadowRoot
@@ -1126,12 +1187,14 @@ function View({
             onKeyDown={(event) => {
               event.stopPropagation();
               if (event.key === 'Enter') {
-                onInlineCommit(event.currentTarget.value);
+                onInlineCommit(event.currentTarget.value, 'enter',
+                  state.inline!.seq);
               } else if (event.key === 'Escape') {
                 onInlineCancel();
               }
             }}
-            onBlur={(event) => onInlineCommit(event.target.value)}
+            onBlur={(event) => onInlineCommit(event.target.value, 'blur',
+              state.inline!.seq)}
           />
         )}
         {state.lasso !== null && (
@@ -1242,10 +1305,19 @@ export class UrbanClassElement extends HTMLElement {
   #zoomMode: ZoomMode = 'fit-all';
   #layout: Layout | null = null;
   #selection: string[] = [];
-  /** Édition sur place en cours : libellé ou nom d'une boîte, ou
-   * texte d'une note. */
-  #inline: { id: string; target: 'label' | 'name' | 'text' } | null
-    = null;
+  /** Édition sur place en cours : libellé ou nom d'une boîte, texte
+   * d'une note, ligne d'un membre ou ligne à ajouter. */
+  #inline: InlineState | null = null;
+  #inlineSeq = 0;
+  /** > 0 pendant l'exécution d'une demande par son apply() : la
+   * modification s'applique, même en structure=host. */
+  #applyingRequest = 0;
+  /** true pendant la répétition d'une demande sur une copie du
+   * document (structure=host) : l'état de l'élément ne bouge pas. */
+  #rehearsing = false;
+  /** Rechargement en structure=host : la place des boîtes et notes
+   * déjà dessinées, gardée pour celles que l'annexe ne place pas. */
+  #carried: Map<string, Position> | null = null;
   /** Tracé de relation en cours (poignée ou Alt+appui), en
    * coordonnées diagramme (indépendantes du zoom). */
   #connect: {
@@ -1544,6 +1616,12 @@ export class UrbanClassElement extends HTMLElement {
     mermaid: string;
     extend?: ClassExtend | string | null;
   }): void {
+    // structure=host : l'hôte recharge le texte après chaque demande —
+    // les boîtes encore là gardent leur place, la sélection ce qui
+    // existe encore
+    const host = this.structure === 'host';
+    const carried = host ? this.#drawnPositions() : null;
+    const selection = host ? [ ...this.#selection ] : [];
     this.#undoStack = [];
     this.#redoStack = [];
     this.#emittedOrphans = new Set();
@@ -1565,12 +1643,39 @@ export class UrbanClassElement extends HTMLElement {
         message: `annexe illisible : ${ String(error) }`
       });
     }
-    this.#load(source.mermaid, extend, { emitChange: false });
-    this.#snapshot = this.#doc?.getSource() ?? null;
-    this.#emitHistory();
-    // forcé : recharger le même texte re-résout (bouton « Recharger »
-    // de l'hôte = re-setSource)
-    this.#syncReferences({ force: true });
+    this.#carried = carried;
+    try {
+      this.#load(source.mermaid, extend, { emitChange: false });
+      this.#snapshot = this.#doc?.getSource() ?? null;
+      this.#emitHistory();
+      // forcé : recharger le même texte re-résout (bouton
+      // « Recharger » de l'hôte = re-setSource)
+      this.#syncReferences({ force: true });
+    } finally {
+      this.#carried = null;
+    }
+    if (selection.length > 0 && this.#doc !== null) {
+      const known = new Set(this.#itemsNow().map((item) => item.id));
+      this.#selection = selection.filter((id) => known.has(id));
+      this.#render();
+    }
+  }
+
+  /** La place dessinée de chaque boîte et note (annexe ou mémoire —
+   * pas une place provisoire, calculée sans le contenu). */
+  #drawnPositions(): Map<string, Position> {
+    const positions = new Map<string, Position>();
+    const doc = this.#doc;
+    if (doc === null) {
+      return positions;
+    }
+    for (const id of this.#layoutTargets()) {
+      const position = doc.placedPositionOf(id);
+      if (position !== null) {
+        positions.set(id, position);
+      }
+    }
+    return positions;
   }
 
   /** → { mermaid, extend } — réécriture sans perte. */
@@ -1612,6 +1717,17 @@ export class UrbanClassElement extends HTMLElement {
     this.#doc = new UrbanClassDocument(parsed, extend);
     // un autoLayout() en attente visait le document remplacé
     this.#deferredLayout = null;
+    if (this.#carried !== null) {
+      // rechargement en structure=host : une boîte déjà dessinée que
+      // l'annexe ne place pas reste où elle était (en mémoire)
+      for (const id of this.#layoutTargets()) {
+        const position = this.#carried.get(id);
+        if (position !== undefined && this.#doc.extendOf(id).position
+          === undefined) {
+          this.#doc.rememberPosition(id, position);
+        }
+      }
+    }
     for (const warning of parsed.warnings) {
       this.#emitError({
         code: 'DUPLICATE_ID',
@@ -1707,7 +1823,10 @@ export class UrbanClassElement extends HTMLElement {
       // oubliées, et les boîtes sans position attendent le contenu
       // pour être placées d'après leur taille réelle
       this.#referencesPending = true;
-      doc.forgetMemoryPositions();
+      // sauf celles gardées d'un rechargement en structure=host :
+      // calculées avec le contenu, elles sont justes
+      doc.forgetMemoryPositions(
+        new Set(this.#carried === null ? [] : this.#carried.keys()));
     }
     this.#render();
     const failed: string[] = [];
@@ -1966,7 +2085,8 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: this.#pendingText ?? this.#currentText(),
         sourceError: this.#sourceError,
-        readOnly: this.readonly,
+        // structure=host : le texte appartient à l'hôte
+        readOnly: this.readonly || this.structure === 'host',
         inline: null,
         connect: null,
         tools: null,
@@ -1985,9 +2105,12 @@ export class UrbanClassElement extends HTMLElement {
         kind: 'diagram',
         svg: layout !== null && model !== null
           ? renderDiagram(model, layout, livePalette(),
-            this.#unknownCount(), new Set(this.#selection),
-            !this.readonly,
-            !this.readonly && this.#itemTools.length > 0)
+            this.#unknownCount(), {
+              selected: new Set(this.#selection),
+              handles: !this.readonly,
+              tools: !this.readonly && this.#itemTools.length > 0,
+              hitAreas: true
+            })
           : '',
         svgWidth: layout?.width ?? 0,
         svgHeight: layout?.height ?? 0,
@@ -2027,8 +2150,14 @@ export class UrbanClassElement extends HTMLElement {
         onPick={(id, additive, at) => this.#pick(id, additive, at)}
         onEscape={() => this.#onEscape()}
         onEdit={(id) => this.#beginEdit(id)}
-        onInlineCommit={(value) => this.#endEdit(value)}
+        onInlineCommit={(value, via, seq) => {
+          if (this.#inline?.seq === seq) {
+            this.#endEdit(value, via);
+          }
+        }}
         onInlineCancel={() => this.#endEdit(null)}
+        onAddMember={(boxId) => this.#beginAddMember(boxId)}
+        onMoveMember={(step) => this.#moveSelectedMember(step)}
         onCanvasDown={(event) => this.#canvasDown(event)}
         onCanvasMove={(event) => this.#canvasMove(event)}
         onCanvasUp={(event) => this.#canvasUp(event)}
@@ -2086,6 +2215,66 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
+  /** Valide la ligne d'un membre (ou la ligne ajoutée) : le texte
+   * Mermaid est analysé ; refusé, rien n'est écrit — Entrée garde le
+   * champ ouvert et signalé, la sortie du champ le referme ; dans les
+   * deux cas PARSE_ERROR est émis. Entrée sur une ligne ajoutée en
+   * ouvre une suivante. Inchangé ou vide : rien. */
+  #endMemberEdit(
+    editing: InlineState,
+    value: string,
+    via: 'enter' | 'blur'
+  ): void {
+    const doc = this.#doc;
+    const adding = editing.target === 'new-member';
+    const before = adding ? '' : doc?.memberSource(editing.id) ?? null;
+    if (doc === null || before === null || value.trim() === ''
+      || value.trim() === before.trim()) {
+      this.#inline = null;
+      this.#render();
+      return;
+    }
+    const parsed = parseMemberInput(doc.genre, value);
+    if (!parsed.ok) {
+      this.#inline = via === 'enter'
+        ? { ...editing, invalid: parsed.message }
+        : null;
+      this.#render();
+      this.#emitError({
+        code: 'PARSE_ERROR',
+        message: `membre refusé : ${ parsed.message }`,
+        id: editing.id
+      });
+      return;
+    }
+    // les champs du modèle : ceux que prennent insertMember et update
+    // (kind, propre au genre class, est ignoré par update)
+    const fields = parsed.fields as unknown as Record<string, unknown>;
+    try {
+      this.#inline = null;
+      if (adding) {
+        this.insertMember(editing.id,
+          fields as unknown as Parameters<UrbanClassElement['insertMember']>[1]);
+        if (via === 'enter') {
+          this.#openInline(editing.id, 'new-member');
+          this.#render();
+        }
+      } else {
+        this.update(editing.id, fields);
+      }
+    } catch (error) {
+      this.#inline = null;
+      this.#render();
+      if (error instanceof UrbanClassError) {
+        this.#emitError({
+          code: error.code, message: error.message, id: error.id
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
   /** L'éditeur sur place à dessiner, aux coordonnées écran (zoom). */
   #inlineView(
     layout: Layout | null,
@@ -2094,6 +2283,36 @@ export class UrbanClassElement extends HTMLElement {
     const editing = this.#inline;
     if (editing === null || layout === null || model === null) {
       return null;
+    }
+    const zoomed = this.#zoom;
+    if (editing.target === 'member' || editing.target === 'new-member') {
+      const boxId = editing.target === 'member'
+        ? this.#boxOf(editing.id)
+        : editing.id;
+      const boxLayout = boxId === null ? undefined : layout.boxes.get(boxId);
+      const line = boxLayout === undefined ? null : memberLineRect(
+        boxLayout, editing.target === 'member' ? editing.id : null);
+      const value = editing.target === 'member'
+        ? this.#doc?.memberSource(editing.id) ?? null
+        : '';
+      if (line === null || value === null) {
+        this.#inline = null;
+        return null;
+      }
+      return {
+        id: editing.id,
+        target: editing.target,
+        seq: editing.seq,
+        value,
+        x: line.x * zoomed,
+        y: line.y * zoomed,
+        width: Math.max(160, line.width * zoomed),
+        height: line.height * zoomed,
+        fontSize: FONT_SIZE * zoomed,
+        bold: false,
+        mono: true,
+        invalid: editing.invalid
+      };
     }
     const target = layout.boxes.get(editing.id);
     const box = model.boxes.find(
@@ -2108,6 +2327,9 @@ export class UrbanClassElement extends HTMLElement {
     const base = {
       id: editing.id,
       target: editing.target,
+      seq: editing.seq,
+      mono: false,
+      invalid: editing.invalid,
       x: target.rect.x * zoom,
       y: target.rect.y * zoom,
       width: Math.max(90, target.rect.width * zoom)
@@ -2130,9 +2352,10 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   /** Double-clic sur le dessin : édition sur place du libellé d'une
-   * boîte ou du texte d'une note (contrat, comportements
-   * repris_d_urban_sequence) ; les membres viendront avec le ticket
-   * « Éditer les membres sur le dessin ». */
+   * boîte, du texte d'une note (contrat, comportements
+   * repris_d_urban_sequence) ou d'une ligne de membre, en syntaxe
+   * Mermaid (contrat, comportements.membres). Le contenu d'une boîte
+   * par référence ne s'édite pas (REFERENCE_LOCKED). */
   #beginEdit(id: string | null): void {
     if (id === null || this.readonly || this.#doc === null) {
       return;
@@ -2141,15 +2364,66 @@ export class UrbanClassElement extends HTMLElement {
     const isBox = model.boxes.some((box) => box.id === id);
     const isNote = model.notes.some((note) => note.id === id);
     if (!isBox && !isNote) {
+      const boxId = this.#boxOf(id);
+      if (boxId !== null && boxId !== id && !this.#isReferenced(boxId)
+        && this.#doc.memberSource(id) !== null) {
+        this.#openInline(id, 'member');
+        this.#render();
+      }
       return;
     }
-    this.#inline = { id, target: isNote ? 'text' : 'label' };
+    this.#openInline(id, isNote ? 'text' : 'label');
     this.#render();
   }
 
-  /** Fin d'édition sur place : valide (`value`) ou abandonne (null). */
-  #endEdit(value: string | null): void {
+  /** Ouvre une édition sur place (nouvelle : nouveau numéro). */
+  #openInline(id: string, target: InlineTarget): void {
+    this.#inline = { id, target, seq: ++this.#inlineSeq, invalid: null };
+  }
+
+  /** Bouton « + » d'une boîte sélectionnée : une ligne vide en
+   * édition sous la boîte (contrat, comportements.membres). */
+  #beginAddMember(boxId: string): void {
+    if (this.readonly || this.#doc === null || this.#isReferenced(boxId)
+      || !this.#doc.getModel().boxes.some((box) => box.id === boxId)) {
+      return;
+    }
+    this.#openInline(boxId, 'new-member');
+    this.#render();
+  }
+
+  /** Alt + ↑ / ↓ : monte ou descend le membre sélectionné dans sa
+   * boîte — une action annulable ; la sélection le suit. */
+  #moveSelectedMember(step: -1 | 1): void {
+    if (this.readonly || this.#doc === null || this.#selection.length !== 1) {
+      return;
+    }
+    const id = this.#selection[0];
+    const boxId = this.#boxOf(id);
+    if (boxId === null || boxId === id || this.#isReferenced(boxId)) {
+      return;
+    }
+    const box = this.#doc.getModel().boxes.find((item) => item.id === boxId);
+    const count = box === undefined
+      ? 0
+      : box.kind === 'class' ? box.members.length : box.attributes.length;
+    const rank = Number(id.slice(id.lastIndexOf('#') + 1));
+    const target = rank + step;
+    if (!Number.isInteger(rank) || target < 0 || target >= count) {
+      return;
+    }
+    this.update(id, { index: target });
+  }
+
+  /** Fin d'édition sur place : valide (`value`) ou abandonne (null) ;
+   * `via` : Entrée ou sortie du champ. */
+  #endEdit(value: string | null, via: 'enter' | 'blur' = 'blur'): void {
     const editing = this.#inline;
+    if (editing !== null && value !== null
+      && (editing.target === 'member' || editing.target === 'new-member')) {
+      this.#endMemberEdit(editing, value, via);
+      return;
+    }
     this.#inline = null;
     if (editing === null) {
       return;
@@ -2522,7 +2796,7 @@ export class UrbanClassElement extends HTMLElement {
     const target = event.target as Element;
     if ((target.closest?.('[data-item-id], button, input, textarea, '
       + 'select, .urban-class-inline, .urban-class-tools, '
-      + '.urban-class-props') ?? null)
+      + '.urban-class-props, [data-add-member-for]') ?? null)
       !== null) {
       return;
     }
@@ -2705,9 +2979,11 @@ export class UrbanClassElement extends HTMLElement {
       label?: string;
       cardinality?: { from?: string | null; to?: string | null };
       identifying?: boolean;
-    }): string => {
+    }): string | null => {
       const id = this.insertRelation({ from, to, ...relation });
-      this.#setSelection([ id ], { emit: false });
+      if (id !== null) {
+        this.#setSelection([ id ], { emit: false });
+      }
       return id;
     };
     const accepted = this.dispatchEvent(new CustomEvent(CONNECT_EVENT, {
@@ -2807,16 +3083,21 @@ export class UrbanClassElement extends HTMLElement {
       return;
     }
     try {
+      // structure=host : une demande part, rien n'est posé (id null)
       if (tool === 'note') {
         const id = this.insertNote({ text: 'Note', position: at });
-        this.#setSelection([ id ], { emit: true });
-        this.#inline = { id, target: 'text' };
+        if (id !== null) {
+          this.#setSelection([ id ], { emit: true });
+          this.#openInline(id, 'text');
+        }
       } else {
         const id = this.insertBox({
           id: this.#defaultBoxName(), position: at
         });
-        this.#setSelection([ id ], { emit: true });
-        this.#inline = { id, target: 'name' };
+        if (id !== null) {
+          this.#setSelection([ id ], { emit: true });
+          this.#openInline(id, 'name');
+        }
       }
       this.#render();
     } catch (error) {
@@ -2921,7 +3202,7 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   #onSourceInput(text: string): void {
-    if (this.readonly) {
+    if (this.readonly || this.structure === 'host') {
       return;
     }
     this.#pendingText = text;
@@ -2994,10 +3275,24 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
-  #modify(action: () => void): void {
+  /** Applique une modification : une action annulable,
+   * urban-class-change. Avec `request` (modification de structure) et
+   * en structure=host, rien n'est appliqué : la modification est
+   * répétée sur une copie du document — mêmes erreurs qu'en
+   * structure=component — puis urban-class-request est émis. Rend
+   * true si la modification a été appliquée. */
+  #modify(action: () => void, request?: StructureRequest): boolean {
     this.#assertModifiable();
     if (this.#doc === null) {
-      return;
+      return false;
+    }
+    if (request !== undefined && this.structure === 'host'
+      && this.#applyingRequest === 0) {
+      this.#rehearse(action);
+      this.#emitRequest(request);
+      // le geste a pu changer l'état de l'élément (champ refermé…)
+      this.#render();
+      return false;
     }
     const before = this.#doc.getSource();
     action();
@@ -3007,6 +3302,55 @@ export class UrbanClassElement extends HTMLElement {
     this.#emitChange();
     this.#render();
     this.#syncReferences();
+    return true;
+  }
+
+  /** Joue `action` sur une copie du document, pour ses erreurs
+   * seulement : le document et l'état de l'élément restent tels
+   * quels. */
+  #rehearse(action: () => void): void {
+    const real = this.#doc!;
+    const { mermaid, extend } = real.getSource();
+    const parsed = parseDiagram(mermaid);
+    if (!parsed.ok) {
+      return;
+    }
+    this.#doc = new UrbanClassDocument(parsed, extend);
+    this.#rehearsing = true;
+    try {
+      action();
+    } finally {
+      this.#doc = real;
+      this.#rehearsing = false;
+    }
+  }
+
+  /** Émet urban-class-request (structure=host) : l'hôte reçoit une
+   * copie des arguments, et apply() pour faire exécuter la demande
+   * par le composant, une seule fois. */
+  #emitRequest(request: StructureRequest): void {
+    let used = false;
+    const detail: RequestDetail = {
+      action: request.action,
+      args: structuredClone(request.args),
+      apply: () => {
+        if (used) {
+          return undefined;
+        }
+        used = true;
+        this.#applyingRequest++;
+        try {
+          return request.run();
+        } finally {
+          this.#applyingRequest--;
+        }
+      }
+    };
+    this.dispatchEvent(new CustomEvent(REQUEST_EVENT, {
+      detail,
+      bubbles: true,
+      composed: true
+    }));
   }
 
   #restore(state: ClassSource): void {
@@ -3136,9 +3480,14 @@ export class UrbanClassElement extends HTMLElement {
   // Méthodes d'édition (epic Socle : positions et annexe)
   // -------------------------------------------------------------------
 
-  /** Modifie un item : champs du modèle et/ou entrée d'annexe. */
+  /** Modifie un item : champs du modèle et/ou entrée d'annexe. En
+   * structure=host, seul un patch de position s'applique ; tout autre
+   * patch devient une demande. */
   update(id: string, patch: Record<string, unknown>): void {
-    this.#modify(() => {
+    let renames = new Map<string, string>();
+    const positionOnly = Object.keys(patch)
+      .every((key) => key === 'position');
+    const applied = this.#modify(() => {
       this.#assertNotLocked(id);
       const doc = this.#doc!;
       const items = doc.getModelItems();
@@ -3150,10 +3499,14 @@ export class UrbanClassElement extends HTMLElement {
       const {
         id: nextId, label, text, extend, position,
         type, cardinality, identifying,
-        visibility, name, parameters, classifier, keys, comment,
+        visibility, name, parameters, classifier, keys, comment, index,
         ...rest
       } = patch;
       void rest;
+      if (index !== undefined
+        && (typeof index !== 'number' || !Number.isFinite(index))) {
+        throw new TypeError('patch.index doit être un nombre');
+      }
       if (typeof label === 'string') {
         if (item.kind === 'relation') {
           doc.setRelationLabel(id, label);
@@ -3200,6 +3553,12 @@ export class UrbanClassElement extends HTMLElement {
           doc.setPosition(id, this.#snap({ x: at.x, y: at.y }));
         }
       }
+      // un membre change de rang après ses autres champs (ils visent
+      // son rang actuel) : les membres voisins se décalent
+      if (index !== undefined
+        && (item.kind === 'attribute' || item.kind === 'method')) {
+        renames = doc.moveMember(id, index as number);
+      }
       // en dernier : les autres champs du patch visent l'ancien nom
       if (typeof nextId === 'string'
         && (item.kind === 'class' || item.kind === 'entity')) {
@@ -3207,12 +3566,41 @@ export class UrbanClassElement extends HTMLElement {
         this.#afterRename(id, nextId);
       }
       doc.touch();
+    }, positionOnly ? undefined : {
+      action: 'update',
+      args: { id, patch },
+      run: () => this.update(id, patch)
     });
+    if (applied && renames.size > 0) {
+      this.#afterMemberMoves(renames);
+    }
+  }
+
+  /** Après un changement de rang de membres : la sélection, l'édition
+   * sur place et la petite fenêtre suivent leurs membres (nouveaux
+   * ids `<boîte>#<rang>`) ; la sélection modifiée est annoncée. */
+  #afterMemberMoves(renames: Map<string, string>): void {
+    const moved = (id: string): string => renames.get(id) ?? id;
+    if (this.#inline !== null) {
+      this.#inline = { ...this.#inline, id: moved(this.#inline.id) };
+    }
+    if (this.#propsWindow !== null) {
+      this.#propsWindow = {
+        ...this.#propsWindow, id: moved(this.#propsWindow.id)
+      };
+    }
+    const selection = this.#selection.map(moved);
+    if (selection.some((id, at) => id !== this.#selection[at])) {
+      this.#setSelection(selection, { emit: true });
+    }
   }
 
   /** Après un renommage : la sélection, l'édition sur place, le
    * panneau d'outils et le contenu résolu suivent le nouveau nom. */
   #afterRename(oldId: string, newId: string): void {
+    if (this.#rehearsing) {
+      return;
+    }
     const moved = (id: string): string => id === oldId
       ? newId
       : id.startsWith(`${ oldId }#`)
@@ -3251,6 +3639,10 @@ export class UrbanClassElement extends HTMLElement {
       if (patch.extend !== undefined) {
         this.#doc!.patchDiagramExtend(patch.extend);
       }
+    }, {
+      action: 'updateDiagram',
+      args: { ...patch },
+      run: () => this.updateDiagram(patch)
     });
   }
 
@@ -3345,20 +3737,25 @@ export class UrbanClassElement extends HTMLElement {
   // -------------------------------------------------------------------
 
   /** Ajoute une boîte (classe ou entité), placée à `position` si
-   * donnée (aimantée sur grid), automatiquement sinon. Rend son id. */
+   * donnée (aimantée sur grid), automatiquement sinon. Rend son id ;
+   * en structure=host, null (une demande est émise). */
   insertBox(spec: {
     id: string;
     label?: string;
     position?: { x: number; y: number };
-  }): string {
-    this.#modify(() => {
+  }): string | null {
+    const applied = this.#modify(() => {
       const doc = this.#doc!;
       doc.insertBox(spec.id, spec.label ?? null);
       if (spec.position !== undefined) {
         doc.setPosition(spec.id, this.#snap(spec.position));
       }
+    }, {
+      action: 'insertBox',
+      args: { ...spec },
+      run: () => this.insertBox(spec)
     });
-    return spec.id;
+    return applied ? spec.id : null;
   }
 
   /** Ajoute un membre (class) ou un attribut (er) à une boîte, au rang
@@ -3367,9 +3764,9 @@ export class UrbanClassElement extends HTMLElement {
     boxId: string,
     member: { name: string } & Record<string, unknown>,
     index?: number
-  ): string {
+  ): string | null {
     let id = '';
-    this.#modify(() => {
+    const applied = this.#modify(() => {
       if (this.#isReferenced(boxId)) {
         throw new UrbanClassError('REFERENCE_LOCKED',
           `le contenu de ${ boxId } appartient au schéma référencé`,
@@ -3378,8 +3775,14 @@ export class UrbanClassElement extends HTMLElement {
       id = this.#doc!.insertMember(
         boxId, member as Parameters<
           UrbanClassDocument['insertMember']>[1], index);
+    }, {
+      action: 'insertMember',
+      args: index === undefined
+        ? { boxId, member: { ...member } }
+        : { boxId, member: { ...member }, index },
+      run: () => this.insertMember(boxId, member, index)
     });
-    return id;
+    return applied ? id : null;
   }
 
   /** Ajoute une relation entre deux boîtes existantes — nommées, ou
@@ -3393,12 +3796,16 @@ export class UrbanClassElement extends HTMLElement {
     label?: string;
     cardinality?: { from?: string | null; to?: string | null };
     identifying?: boolean;
-  }): string {
+  }): string | null {
     let id = '';
-    this.#modify(() => {
+    const applied = this.#modify(() => {
       id = this.#doc!.insertRelation(spec);
+    }, {
+      action: 'insertRelation',
+      args: { ...spec },
+      run: () => this.insertRelation(spec)
     });
-    return id;
+    return applied ? id : null;
   }
 
   /** Ajoute une note (genre class), libre ou rattachée à une boîte.
@@ -3407,16 +3814,20 @@ export class UrbanClassElement extends HTMLElement {
     for?: string;
     text: string;
     position?: { x: number; y: number };
-  }): string {
+  }): string | null {
     let id = '';
-    this.#modify(() => {
+    const applied = this.#modify(() => {
       const doc = this.#doc!;
       id = doc.insertNote({ for: spec.for, text: spec.text });
       if (spec.position !== undefined) {
         doc.setPosition(id, this.#snap(spec.position));
       }
+    }, {
+      action: 'insertNote',
+      args: { ...spec },
+      run: () => this.insertNote(spec)
     });
-    return id;
+    return applied ? id : null;
   }
 
   /** Retire des items — une boîte part avec ses relations et ses
@@ -3434,6 +3845,10 @@ export class UrbanClassElement extends HTMLElement {
         this.#assertNotLocked(id);
       }
       this.#doc!.remove(ids);
+    }, {
+      action: 'remove',
+      args: { ids: [ ...ids ] },
+      run: () => this.remove(ids)
     });
     const kept = new Set(
       (this.#doc?.getModelItems() ?? []).map((item) => item.id));

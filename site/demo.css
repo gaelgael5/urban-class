@@ -394,3 +394,41 @@ button.actif {
   .outils { flex: none; }
   .outils-liste { max-height: 220px; }
 }
+
+/* Onglet « Hôte » : demandes de structure en attente */
+.hote-mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
+.demandes {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.demande {
+  border: 1px solid var(--bord);
+  border-radius: 4px;
+  padding: 6px;
+}
+
+.demande-titre {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.demande pre {
+  flex: none;
+  margin: 4px 0;
+  font-size: 12px;
+  max-height: 160px;
+  overflow: auto;
+}

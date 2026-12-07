@@ -44,8 +44,15 @@ import type {
 } from './parse.ts';
 import { decodeEntities, encodeQuoted, encodeText } from './text.ts';
 
+/** Un membre du texte et la liste de nœuds qui le contient (bloc
+ * d'une déclaration, ou liste où se trouve la ligne `X : …`). */
+interface MemberSlot {
+  node: MemberNode | MemberLineNode | AttributeNode;
+  list: unknown[];
+}
+
 /** Un membre analysé depuis son texte Mermaid. */
-interface ParsedMember {
+export interface ParsedMember {
   kind: 'attribute' | 'method';
   visibility: '+' | '-' | '#' | '~' | null;
   name: string;
@@ -230,12 +237,18 @@ export class UrbanClassDocument {
   }
 
   /** Oublie les positions mémorisées tant qu'elles n'ont pas été
-   * écrites (document non touché) : les boîtes sans position dans
-   * l'annexe seront replacées au prochain dessin. Sans effet une fois
-   * le document touché — elles sont alors parties dans l'annexe. */
-  forgetMemoryPositions(): void {
-    if (!this.#touched) {
-      this.#memoryPositions.clear();
+   * écrites (document non touché), sauf celles de `keep` : les boîtes
+   * sans position dans l'annexe seront replacées au prochain dessin.
+   * Sans effet une fois le document touché — elles sont alors parties
+   * dans l'annexe. */
+  forgetMemoryPositions(keep: ReadonlySet<string> = new Set()): void {
+    if (this.#touched) {
+      return;
+    }
+    for (const id of [ ...this.#memoryPositions.keys() ]) {
+      if (!keep.has(id)) {
+        this.#memoryPositions.delete(id);
+      }
     }
   }
 
@@ -250,14 +263,20 @@ export class UrbanClassDocument {
   /** La position stockée dans l'annexe, sinon mémorisée, sinon
    * provisoire, sinon null. */
   positionOf(id: string): Position | null {
-    const entry = this.#extend.items[id];
-    const stored = entry?.position;
+    const provisional = this.#provisionalPositions.get(id);
+    return this.placedPositionOf(id)
+      ?? (provisional === undefined ? null : { ...provisional });
+  }
+
+  /** La position stockée dans l'annexe, sinon mémorisée, sinon null —
+   * jamais une position provisoire. */
+  placedPositionOf(id: string): Position | null {
+    const stored = this.#extend.items[id]?.position;
     if (stored !== undefined
       && typeof stored.x === 'number' && typeof stored.y === 'number') {
       return { x: stored.x, y: stored.y };
     }
-    const memory = this.#memoryPositions.get(id)
-      ?? this.#provisionalPositions.get(id);
+    const memory = this.#memoryPositions.get(id);
     return memory === undefined ? null : { ...memory };
   }
 
@@ -864,43 +883,162 @@ export class UrbanClassDocument {
     node.dirty = true;
   }
 
+  /** Les membres de chaque boîte, dans l'ordre des rangs (celui du
+   * modèle : ordre du texte, blocs `{ … }` et lignes `X : …` mêlés),
+   * chacun avec la liste de nœuds qui le contient. */
+  #memberSlots(): Map<string, MemberSlot[]> {
+    const slots = new Map<string, MemberSlot[]>();
+    const add = (box: string, node: MemberSlot['node'],
+      list: unknown[]): void => {
+      const found = slots.get(box);
+      if (found === undefined) {
+        slots.set(box, [ { node, list } ]);
+      } else {
+        found.push({ node, list });
+      }
+    };
+    const walk = (nodes: CstNode[]): void => {
+      for (const node of nodes) {
+        if (node.kind === 'namespace') {
+          walk(node.children);
+        } else if (node.kind === 'class' || node.kind === 'entity') {
+          for (const child of node.children) {
+            if (child.kind === 'member' || child.kind === 'attribute') {
+              add(node.name, child, node.children);
+            }
+          }
+        } else if (node.kind === 'memberline') {
+          add(node.target, node, nodes);
+        }
+      }
+    };
+    walk(this.#parsed.nodes);
+    return slots;
+  }
+
+  /** Les nœuds de membres de chaque boîte, par rang. */
+  #memberNodesByBox(): Map<string, object[]> {
+    const nodes = new Map<string, object[]>();
+    for (const [ box, slots ] of this.#memberSlots()) {
+      nodes.set(box, slots.map((slot) => slot.node));
+    }
+    return nodes;
+  }
+
+  /** Après un ajout, un retrait ou un déplacement de membres, les
+   * rangs ont pu changer : chaque entrée d'annexe `<boîte>#<rang>`
+   * suit son membre (repéré par son nœud, `replaced` donnant le
+   * nouveau nœud d'un membre converti) ; celle d'un membre retiré
+   * part avec lui. Rend les ids qui changent (ancien → nouveau). */
+  #remapMemberExtend(
+    before: Map<string, object[]>,
+    replaced = new Map<object, object>()
+  ): Map<string, string> {
+    const after = this.#memberNodesByBox();
+    const renames = new Map<string, string>();
+    for (const [ box, oldNodes ] of before) {
+      const newRank = new Map<object, number>(
+        (after.get(box) ?? []).map((node, rank) => [ node, rank ]));
+      const moved: Array<[ number, ExtendEntry ]> = [];
+      oldNodes.forEach((node, rank) => {
+        const key = `${ box }#${ rank }`;
+        const target = newRank.get(replaced.get(node) ?? node);
+        if (target !== undefined && target !== rank) {
+          renames.set(key, `${ box }#${ target }`);
+        }
+        const entry = this.#extend.items[key];
+        if (entry !== undefined) {
+          delete this.#extend.items[key];
+          if (target !== undefined) {
+            moved.push([ target, entry ]);
+          }
+        }
+      });
+      for (const [ target, entry ] of moved) {
+        this.#extend.items[`${ box }#${ target }`] = entry;
+      }
+    }
+    return renames;
+  }
+
   /** Le nœud du membre de rang `rank` de la boîte `boxId` (même
    * ordre que le modèle), null s'il n'existe pas. */
   #memberNodeAt(
     boxId: string,
     rank: number
   ): MemberNode | MemberLineNode | AttributeNode | null {
-    let count = 0;
-    let found: MemberNode | MemberLineNode | AttributeNode | null = null;
-    const walk = (nodes: CstNode[]): void => {
-      for (const node of nodes) {
-        if (found !== null) {
-          return;
-        }
-        if (node.kind === 'namespace') {
-          walk(node.children);
-        } else if ((node.kind === 'class' || node.kind === 'entity')
-          && node.name === boxId) {
-          for (const child of node.children) {
-            if (child.kind === 'member' || child.kind === 'attribute') {
-              if (count === rank) {
-                found = child;
-                return;
-              }
-              count++;
-            }
-          }
-        } else if (node.kind === 'memberline' && node.target === boxId) {
-          if (count === rank) {
-            found = node;
-            return;
-          }
-          count++;
-        }
-      }
-    };
-    walk(this.#parsed.nodes);
-    return found;
+    return this.#memberSlots().get(boxId)?.[rank]?.node ?? null;
+  }
+
+  /** Le texte Mermaid d'un membre (`+String nom`, `+total() Decimal`,
+   * `string id PK "commentaire"`), tel que l'édition sur place le
+   * montre ; null si l'id n'est pas un membre du texte. */
+  memberSource(id: string): string | null {
+    const sharp = id.lastIndexOf('#');
+    const rank = Number(id.slice(sharp + 1));
+    if (sharp < 0 || !Number.isInteger(rank)) {
+      return null;
+    }
+    const node = this.#memberNodeAt(id.slice(0, sharp), rank);
+    if (node === null) {
+      return null;
+    }
+    if (node.kind !== 'attribute') {
+      return decodeEntities(node.text);
+    }
+    const keys = node.keys.length > 0 ? ` ${ node.keys.join(', ') }` : '';
+    const comment = node.comment !== null
+      ? ` "${ decodeEntities(node.comment) }"`
+      : '';
+    return `${ node.type } ${ node.name }${ keys }${ comment }`;
+  }
+
+  /** Déplace le membre `id` au rang `index` de sa boîte (borné) : les
+   * autres membres se décalent, leurs entrées d'annexe suivent. Le
+   * membre garde sa forme (bloc ou ligne `X : …`) sauf s'il rejoint
+   * des membres écrits dans l'autre forme. Rend les ids qui changent
+   * (ancien → nouveau). */
+  moveMember(id: string, index: number): Map<string, string> {
+    const sharp = id.lastIndexOf('#');
+    const box = sharp < 0 ? '' : id.slice(0, sharp);
+    const rank = Number(id.slice(sharp + 1));
+    const slots = this.#memberSlots().get(box) ?? [];
+    if (sharp < 0 || !Number.isInteger(rank) || slots[rank] === undefined) {
+      throw new UrbanClassError(
+        'UNKNOWN_ID', `membre inconnu : ${ id }`, { id });
+    }
+    if (typeof index !== 'number' || !Number.isFinite(index)) {
+      throw new TypeError('index doit être un nombre');
+    }
+    const target = Math.max(0, Math.min(slots.length - 1, Math.trunc(index)));
+    if (target === rank) {
+      return new Map();
+    }
+    this.touch();
+    const before = this.#memberNodesByBox();
+    const moving = slots[rank];
+    moving.list.splice(moving.list.indexOf(moving.node), 1);
+    const rest = slots.filter((_, at) => at !== rank);
+    const after = target >= rest.length;
+    const anchor = after ? rest[rest.length - 1] : rest[target];
+    let node: MemberSlot['node'] = moving.node;
+    const replaced = new Map<object, object>();
+    if (node.kind === 'memberline' && anchor.node.kind === 'member') {
+      node = {
+        kind: 'member', raw: '', indent: anchor.node.indent,
+        text: node.text, dirty: true
+      };
+      replaced.set(moving.node, node);
+    } else if (node.kind === 'member' && anchor.node.kind === 'memberline') {
+      node = {
+        kind: 'memberline', raw: '', indent: anchor.node.indent,
+        target: box, text: node.text, dirty: true
+      };
+      replaced.set(moving.node, node);
+    }
+    const at = anchor.list.indexOf(anchor.node);
+    anchor.list.splice(after ? at + 1 : at, 0, node);
+    return this.#remapMemberExtend(before, replaced);
   }
 
   /** Modifie un membre (class : visibilité, nom, type, paramètres,
@@ -1140,37 +1278,16 @@ export class UrbanClassDocument {
   /** Rang (modèle) du membre porté par `node` dans la boîte `boxId` :
    * même ordre de parcours que la construction du modèle. */
   #memberRank(boxId: string, target: object): number {
-    let rank = -1;
-    let count = 0;
-    const walk = (nodes: CstNode[]): void => {
-      for (const node of nodes) {
-        if (node.kind === 'namespace') {
-          walk(node.children);
-        } else if ((node.kind === 'class' || node.kind === 'entity')
-          && node.name === boxId) {
-          for (const child of node.children) {
-            if (child.kind === 'member' || child.kind === 'attribute') {
-              if (child === target) {
-                rank = count;
-              }
-              count++;
-            }
-          }
-        } else if (node.kind === 'memberline' && node.target === boxId) {
-          if (node === target) {
-            rank = count;
-          }
-          count++;
-        }
-      }
-    };
-    walk(this.#parsed.nodes);
-    return rank;
+    return (this.#memberSlots().get(boxId) ?? [])
+      .findIndex((slot) => slot.node === target);
   }
 
   /** Ajoute un membre (class) ou un attribut (er) à une boîte, au rang
-   * `index` de sa première déclaration (fin par défaut). Rend l'id du
-   * membre (`<boîte>#<rang>`). */
+   * `index` de la boîte (fin par défaut). Le membre prend la forme de
+   * ses voisins : dans le bloc `{ … }`, ou en ligne `X : …` si les
+   * membres de la boîte sont écrits ainsi ; une boîte sans membre
+   * reçoit un bloc. Les rangs suivants se décalent, leurs entrées
+   * d'annexe suivent. Rend l'id du membre (`<boîte>#<rang>`). */
   insertMember(
     boxId: string,
     member: Partial<Member> & { name: string },
@@ -1185,67 +1302,76 @@ export class UrbanClassDocument {
         'PARSE_ERROR', 'membre sans nom', { id: boxId });
     }
     this.touch();
-    let decl = this.#findBoxDecl(boxId);
-    if (decl === null) {
-      // boîte implicite (extrémité de relation) : on la déclare
-      this.insertBox(boxId, null);
-      decl = this.#findBoxDecl(boxId)!;
-    }
-    if (!decl.hasBlock) {
-      decl.hasBlock = true;
-      decl.dirty = true;
-      if (decl.closeRaw === null) {
-        decl.closeRaw = `${ decl.indent }}`;
-      }
-    }
-    const childIndent = `${ decl.indent }  `;
-    let child: MemberNode | AttributeNode;
-    if (this.#parsed.genre === 'class') {
-      child = {
-        kind: 'member',
-        raw: '',
-        indent: childIndent,
-        text: memberTextOf({
-          kind: member.kind === 'method' ? 'method' : 'attribute',
-          visibility: member.visibility ?? null,
-          name: member.name,
-          type: member.type ?? null,
-          parameters: member.parameters ?? null,
-          classifier: member.classifier ?? null
-        }),
-        dirty: true
-      };
-    } else {
+    const before = this.#memberNodesByBox();
+    const text = this.#parsed.genre === 'class'
+      ? memberTextOf({
+        kind: member.kind === 'method' ? 'method' : 'attribute',
+        visibility: member.visibility ?? null,
+        name: member.name,
+        type: member.type ?? null,
+        parameters: member.parameters ?? null,
+        classifier: member.classifier ?? null
+      })
+      : null;
+    const attribute = (indent: string): AttributeNode => {
       const keys = (member as { keys?: string[] }).keys ?? [];
-      child = {
+      return {
         kind: 'attribute',
         raw: '',
-        indent: childIndent,
+        indent,
         type: member.type ?? 'string',
         name: member.name,
         keys: keys.filter((key) => [ 'PK', 'FK', 'UK' ].includes(key)),
         comment: (member as { comment?: string | null }).comment ?? null,
         dirty: true
       };
-    }
-    // position d'insertion : au rang `index` parmi les membres de
-    // cette déclaration, à la fin sinon
-    const memberAt: number[] = [];
-    decl.children.forEach((existing, at) => {
-      if (existing.kind === 'member' || existing.kind === 'attribute') {
-        memberAt.push(at);
-      }
-    });
-    if (index === undefined || index >= memberAt.length) {
-      const last = memberAt[memberAt.length - 1];
-      decl.children.splice(
-        last === undefined ? decl.children.length : last + 1, 0,
-        child as MemberNode & AttributeNode);
+    };
+    const slots = this.#memberSlots().get(boxId) ?? [];
+    let child: MemberSlot['node'];
+    if (slots.length > 0) {
+      // à côté du membre de rang `index` (avant lui), ou après le
+      // dernier : même liste, même forme, même indentation
+      const after = index === undefined || index >= slots.length;
+      const anchor = after
+        ? slots[slots.length - 1]
+        : slots[Math.max(0, index)];
+      const like = anchor.node;
+      child = like.kind === 'attribute'
+        ? attribute(like.indent)
+        : like.kind === 'memberline'
+          ? {
+            kind: 'memberline', raw: '', indent: like.indent,
+            target: boxId, text: text!, dirty: true
+          }
+          : {
+            kind: 'member', raw: '', indent: like.indent,
+            text: text!, dirty: true
+          };
+      const at = anchor.list.indexOf(like);
+      anchor.list.splice(after ? at + 1 : at, 0, child);
     } else {
-      decl.children.splice(
-        memberAt[Math.max(0, index)], 0,
-        child as MemberNode & AttributeNode);
+      let decl = this.#findBoxDecl(boxId);
+      if (decl === null) {
+        // boîte implicite (extrémité de relation) : on la déclare
+        this.insertBox(boxId, null);
+        decl = this.#findBoxDecl(boxId)!;
+      }
+      if (!decl.hasBlock) {
+        decl.hasBlock = true;
+        decl.dirty = true;
+        if (decl.closeRaw === null) {
+          decl.closeRaw = `${ decl.indent }}`;
+        }
+      }
+      const childIndent = `${ decl.indent }  `;
+      child = text !== null
+        ? {
+          kind: 'member', raw: '', indent: childIndent, text, dirty: true
+        }
+        : attribute(childIndent);
+      (decl.children as unknown[]).push(child);
     }
+    this.#remapMemberExtend(before);
     return `${ boxId }#${ this.#memberRank(boxId, child) }`;
   }
 
@@ -1387,6 +1513,7 @@ export class UrbanClassDocument {
       }
     }
     this.touch();
+    const before = this.#memberNodesByBox();
     const removed = new Set(ids);
     const boxIds = new Set(
       this.getModel().boxes.map((box) => box.id)
@@ -1482,12 +1609,14 @@ export class UrbanClassDocument {
     };
     filter(this.#parsed.nodes);
 
-    // l'annexe des ids retirés part avec eux (pas d'orphelins créés)
+    // l'annexe des ids retirés part avec eux (pas d'orphelins créés) ;
+    // celle des membres suit leur nouveau rang
     for (const id of removed) {
       delete this.#extend.items[id];
       this.#memoryPositions.delete(id);
       this.#provisionalPositions.delete(id);
     }
+    this.#remapMemberExtend(before);
   }
 
   /** Renomme une boîte : réécrit toutes les lignes qui la citent

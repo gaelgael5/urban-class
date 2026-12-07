@@ -329,6 +329,27 @@ const ATTRIBUTE_RE = new RegExp(
   + '(?:\\s+"([^"]*)")?\\s*$' // commentaire
 );
 
+/** Un attribut d'entité saisi seul (`string id PK "commentaire"`),
+ * selon la même règle que le parseur ; null s'il n'en est pas un. */
+export function parseAttributeText(text: string): {
+  type: string;
+  name: string;
+  keys: string[];
+  comment: string | null;
+} | null {
+  const attribute = ATTRIBUTE_RE.exec(text.trim());
+  if (attribute === null) {
+    return null;
+  }
+  return {
+    type: attribute[2],
+    name: attribute[3],
+    keys: attribute[4].split(',').map((key) => key.trim())
+      .filter((key) => key !== ''),
+    comment: attribute[5] ?? null
+  };
+}
+
 /** Cardinalités symboliques : côté gauche puis côté droit. */
 const ER_LEFT_CARD: Record<string, ErCardinality> = {
   '|o': 'zero-or-one',
