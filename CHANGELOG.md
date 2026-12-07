@@ -4,6 +4,25 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [1.0.2] — 2026-12-07
+
+### Corrections
+
+- **Génériques dessinés à chevrons** (ticket 0296c310) : `class
+  Repository~T~` s'intitule `Repository<T>`, et un membre
+  `+List~T~ items` se lit `+items : List<T>`. Cela vaut aussi pour les
+  paramètres et les types de retour, génériques imbriqués et multiples
+  compris (`Map~K, List~V~~` → `Map<K, List<V>>`). Le texte Mermaid
+  garde les tildes : `getSource()` est inchangé.
+- **Export PlantUML** : les génériques imbriqués sont convertis
+  correctement : `Map~K, List~V~~` donne `Map<K, List<V>>` (avant :
+  `Map<K, List>V<>`). Un texte aux tildes déséquilibrés est laissé tel
+  quel.
+- **Un double-clic ne surligne plus le texte du dessin** (ticket
+  58071a9e) : titre, attribut ou libellé de relation, en lecture seule
+  comme en écriture. Le champ d'édition sur place et la vue source
+  restent sélectionnables.
+
 ## [1.0.1] — 2026-12-07
 
 ### Corrections

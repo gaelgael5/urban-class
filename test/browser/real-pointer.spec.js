@@ -210,3 +210,70 @@ describe('vraie souris : un clic sélectionne (7fff6bb2)', () => {
         .toEqual({ x: 224, y: 16 });
     });
 });
+
+/** Ticket « Lecture seule : un double-clic sur le titre d'une boîte
+ * sélectionne son texte dans le navigateur » (58071a9e). */
+describe('vraie souris : un double-clic ne surligne pas le texte'
+  + ' (58071a9e)', () => {
+  const LIVRES = `erDiagram
+  Auteur {
+    int id PK
+    string nom
+  }
+  Livre {
+    int id PK
+    int auteur_id FK
+    string titre
+  }
+  Livre }o--|| Auteur : "ecrit_par"
+`;
+  const LIVRES_EXTEND = { version: 1, items: {
+    Auteur: { position: { x: 16, y: 16 } },
+    Livre: { position: { x: 224, y: 16 } }
+  } };
+
+  const dblclick = ({ x, y }) => mouse([ { type: 'dblclick', x, y } ]);
+  const selectedText = () => window.getSelection().toString();
+
+  it('reproduction du ticket : lecture seule, double-clic sur le titre'
+    + ' « Auteur » : rien de sélectionné, aucun champ d\'édition',
+  async () => {
+    const element = await mount(LIVRES, LIVRES_EXTEND, { readonly: true });
+    await dblclick(titleOf(element, 'Auteur'));
+    await frames();
+    expect(selectedText()).toBe('');
+    expect(element.shadowRoot.querySelector('.urban-class-inline'))
+      .toBeNull();
+  });
+
+  it('lecture seule : double-clic sur un nom d\'attribut et sur le'
+    + ' libellé d\'une relation : rien de sélectionné', async () => {
+    const element = await mount(LIVRES, LIVRES_EXTEND, { readonly: true });
+    const attribute = [ ...element.shadowRoot
+      .querySelectorAll('[data-item-id="Auteur#1"] text') ]
+      .find((node) => node.textContent === 'nom');
+    await dblclick(center(attribute));
+    await frames();
+    expect(selectedText()).toBe('');
+    const relation = element.getModel().relations[0].id;
+    const label = [ ...element.shadowRoot
+      .querySelectorAll(`[data-item-id="${ relation }"] text`) ]
+      .find((node) => node.textContent === 'ecrit_par');
+    await dblclick(center(label));
+    await frames();
+    expect(selectedText()).toBe('');
+  });
+
+  it('en écriture : le double-clic ouvre l\'édition sur place, dont'
+    + ' le texte reste sélectionnable', async () => {
+    const element = await mount(LIVRES, LIVRES_EXTEND);
+    await dblclick(titleOf(element, 'Auteur'));
+    await expect.poll(() => element.shadowRoot
+      .querySelector('.urban-class-inline')).not.toBeNull();
+    const field = element.shadowRoot.querySelector('.urban-class-inline');
+    expect(getComputedStyle(field).userSelect).not.toBe('none');
+    field.setSelectionRange(0, field.value.length);
+    expect(field.value.slice(field.selectionStart, field.selectionEnd))
+      .toBe('Auteur');
+  });
+});

@@ -310,7 +310,13 @@ const STYLE = `
   color: var(--uc-text);
   font-family: var(--uc-font);
 }
-.urban-class-diagram { line-height: 0; }
+.urban-class-diagram {
+  line-height: 0;
+  /* un double-clic sur un titre ou un membre ne surligne pas son
+   * texte (l'édition sur place a son propre champ, sélectionnable) */
+  -webkit-user-select: none;
+  user-select: none;
+}
 .urban-class-diagram [data-item-id] { cursor: pointer; }
 .urban-class-diagram .uc-affordances { opacity: 0; }
 .urban-class-diagram .uc-handle {
