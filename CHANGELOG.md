@@ -4,6 +4,29 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Corrections
+
+- **Un clic sélectionne à nouveau la boîte, hors lecture seule**
+  (ticket 7fff6bb2, régression de 0.2.0). Le pointeur n'est plus
+  capturé à l'appui sur une boîte, mais seulement quand un vrai
+  glisser commence (au-delà du seuil). Le clic sur une boîte, une
+  relation ou une note sélectionne comme avant et émet
+  `urban-class-select`, Ctrl/Maj+clic compris.
+- **Glisser une boîte la sélectionne** : après le glisser, les
+  flèches agissent sur elle sans clic de plus. Glisser une boîte
+  d'une sélection multiple garde la sélection.
+- **Glisser ne s'emballe plus** quand le dessin se recentre pendant
+  le geste. Le déplacement suit maintenant le chemin du pointeur à
+  l'écran, divisé par le zoom.
+
+### Tests
+
+- Tests à la **vraie souris** de Playwright (commande `realMouse`,
+  `test/support/real-mouse.js`) : ils passent par une vraie capture du
+  pointeur, que les événements synthétiques ne reproduisent pas.
+
 ## [1.0.0] — 2026-12-06
 
 ### Délégué search, search asynchrone, select aligné sur la famille urban-*

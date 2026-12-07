@@ -1254,12 +1254,17 @@ export class UrbanClassElement extends HTMLElement {
     armed?: boolean;
   } | null = null;
   /** Déplacement en cours (appui sur une boîte puis glissement), en
-   * coordonnées diagramme ; rien n'est écrit avant le relâchement. */
+   * coordonnées diagramme ; rien n'est écrit avant le relâchement.
+   * `at - start` est le chemin du pointeur à l'écran divisé par le
+   * zoom : le dessin peut se recentrer ou glisser pendant le geste
+   * (il grandit), la boîte suit quand même le pointeur. */
   #drag: {
     pointerId: number;
     ids: string[];
     start: Position;
     at: Position;
+    startClientX: number;
+    startClientY: number;
     moved: boolean;
     origin: Map<string, Position>;
   } | null = null;
@@ -2286,6 +2291,10 @@ export class UrbanClassElement extends HTMLElement {
    * Alt ou outil « Relation » armé), sinon le déplacement d'une
    * boîte. Les deux ne coexistent jamais. */
   #canvasDown(event: React.PointerEvent): void {
+    // le clic à ignorer est celui du geste qui finit : un drapeau
+    // resté levé par un geste précédent (relâché sans clic) ne doit
+    // pas avaler le clic de ce nouveau geste
+    this.#suppressClick = false;
     this.#connectDown(event);
     if (this.#connect === null) {
       this.#dragDown(event);
@@ -2331,7 +2340,10 @@ export class UrbanClassElement extends HTMLElement {
    * candidate au déplacement. Le glissement ne commence qu'au-delà
    * d'un petit seuil — en deçà, le relâchement reste un clic de
    * sélection. Si la boîte appartient à la sélection, tout le bloc
-   * sélectionné se déplacera avec elle. */
+   * sélectionné se déplacera avec elle. Le pointeur n'est capturé
+   * qu'au-delà du seuil : capturé dès l'appui, le clic serait livré
+   * à la zone du dessin et non à la boîte, qui ne serait jamais
+   * sélectionnée. */
   #dragDown(event: React.PointerEvent): void {
     if (this.readonly || this.#doc === null
       || this.#view !== 'diagram' || this.#armed !== null
@@ -2359,15 +2371,9 @@ export class UrbanClassElement extends HTMLElement {
     for (const moved of ids) {
       origin.set(moved, this.#doc.positionOf(moved) ?? { x: 0, y: 0 });
     }
-    try {
-      (event.currentTarget as Element)
-        .setPointerCapture(event.pointerId);
-    } catch {
-      // pointeur synthétique (tests) : les événements bouillonnent
-    }
     this.#drag = {
       pointerId: event.pointerId, ids, start: at, at, moved: false,
-      origin
+      startClientX: event.clientX, startClientY: event.clientY, origin
     };
   }
 
@@ -2376,26 +2382,33 @@ export class UrbanClassElement extends HTMLElement {
     if (drag === null || event.pointerId !== drag.pointerId) {
       return;
     }
-    const at = this.#diagramPoint(event);
-    if (at === null) {
-      return;
-    }
-    drag.at = at;
+    const dx = event.clientX - drag.startClientX;
+    const dy = event.clientY - drag.startClientY;
+    drag.at = {
+      x: drag.start.x + dx / this.#zoom,
+      y: drag.start.y + dy / this.#zoom
+    };
     if (!drag.moved) {
-      const dx = (at.x - drag.start.x) * this.#zoom;
-      const dy = (at.y - drag.start.y) * this.#zoom;
       if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
         return;
       }
       drag.moved = true;
+      try {
+        // suivre le glissement même hors de la zone
+        (event.currentTarget as Element)
+          .setPointerCapture(event.pointerId);
+      } catch {
+        // pointeur synthétique (tests) : les événements bouillonnent
+      }
     }
     this.#render();
   }
 
   /** Relâché après glissement : écrit les positions aimantées dans
    * l'annexe — un seul urban-class-change, une seule annulation pour
-   * tout le bloc. Sous le seuil : le clic de sélection suit son
-   * cours. */
+   * tout le bloc — puis sélectionne la boîte déplacée si elle ne
+   * l'était pas (les flèches agissent ensuite sur elle). Sous le
+   * seuil : le clic de sélection suit son cours. */
   #dragUp(event: React.PointerEvent): void {
     const drag = this.#drag;
     if (drag === null || event.pointerId !== drag.pointerId) {
@@ -2416,6 +2429,11 @@ export class UrbanClassElement extends HTMLElement {
           { x: origin.x + dx, y: origin.y + dy }));
       }
     });
+    const selected = new Set(this.#selection
+      .map((id) => this.#movableOf(id)));
+    if (!drag.ids.every((id) => selected.has(id))) {
+      this.#setSelection(drag.ids, { emit: true });
+    }
   }
 
   /** Échap ou pointeur perdu : chaque boîte revient à sa place,
