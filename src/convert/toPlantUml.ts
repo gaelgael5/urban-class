@@ -18,6 +18,7 @@ import type {
 } from '../contract/types.ts';
 import { UrbanClassError } from '../errors.ts';
 import { UrbanClassDocument } from '../model/document.ts';
+import { genericsToAngles } from '../model/generics.ts';
 import { parseDiagram } from '../model/parse.ts';
 
 /** Ce qui n'a pas été traduit exactement. */
@@ -70,9 +71,10 @@ function quoted(label: string): string {
   return `"${ label.replace(/"/g, "'") }"`;
 }
 
-/** Types génériques Mermaid `List~int~` → PlantUML `List<int>`. */
+/** Types génériques Mermaid `List~int~` → PlantUML `List<int>`,
+ * imbriqués compris. */
 function plantType(type: string): string {
-  return type.replace(/~([^~]*)~/g, '<$1>');
+  return genericsToAngles(type);
 }
 
 function memberLine(member: Member): string {
