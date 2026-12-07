@@ -5,6 +5,7 @@ import {
   CHANGE_EVENT,
   CONNECT_EVENT,
   HISTORY_EVENT,
+  REQUEST_EVENT,
   RESOLVED_EVENT,
   SELECT_EVENT,
   TOOL_EVENT,
@@ -19,6 +20,8 @@ import {
   type Member,
   type ObjectMatch,
   type Position,
+  type RequestAction,
+  type RequestDetail,
   type SchemaResolverDelegate,
   type SearchCandidate,
   type TextEditorDelegate,
@@ -431,6 +434,15 @@ interface SourceError {
  * texte d'une note, ligne d'un membre, ou ligne à ajouter sous une
  * boîte (id : celui de la boîte). */
 type InlineTarget = 'label' | 'name' | 'text' | 'member' | 'new-member';
+
+/** Une modification de structure, telle qu'elle part en
+ * urban-class-request en structure=host : l'action, ses arguments et
+ * de quoi l'exécuter (apply). */
+interface StructureRequest {
+  action: RequestAction;
+  args: Record<string, unknown>;
+  run: () => unknown;
+}
 
 /** Édition sur place en cours. `seq` numérote les éditions (un champ
  * remplacé ne valide plus rien) ; `invalid` : motif d'un texte refusé. */
@@ -1297,6 +1309,15 @@ export class UrbanClassElement extends HTMLElement {
    * d'une note, ligne d'un membre ou ligne à ajouter. */
   #inline: InlineState | null = null;
   #inlineSeq = 0;
+  /** > 0 pendant l'exécution d'une demande par son apply() : la
+   * modification s'applique, même en structure=host. */
+  #applyingRequest = 0;
+  /** true pendant la répétition d'une demande sur une copie du
+   * document (structure=host) : l'état de l'élément ne bouge pas. */
+  #rehearsing = false;
+  /** Rechargement en structure=host : la place des boîtes et notes
+   * déjà dessinées, gardée pour celles que l'annexe ne place pas. */
+  #carried: Map<string, Position> | null = null;
   /** Tracé de relation en cours (poignée ou Alt+appui), en
    * coordonnées diagramme (indépendantes du zoom). */
   #connect: {
@@ -1595,6 +1616,12 @@ export class UrbanClassElement extends HTMLElement {
     mermaid: string;
     extend?: ClassExtend | string | null;
   }): void {
+    // structure=host : l'hôte recharge le texte après chaque demande —
+    // les boîtes encore là gardent leur place, la sélection ce qui
+    // existe encore
+    const host = this.structure === 'host';
+    const carried = host ? this.#drawnPositions() : null;
+    const selection = host ? [ ...this.#selection ] : [];
     this.#undoStack = [];
     this.#redoStack = [];
     this.#emittedOrphans = new Set();
@@ -1616,12 +1643,39 @@ export class UrbanClassElement extends HTMLElement {
         message: `annexe illisible : ${ String(error) }`
       });
     }
-    this.#load(source.mermaid, extend, { emitChange: false });
-    this.#snapshot = this.#doc?.getSource() ?? null;
-    this.#emitHistory();
-    // forcé : recharger le même texte re-résout (bouton « Recharger »
-    // de l'hôte = re-setSource)
-    this.#syncReferences({ force: true });
+    this.#carried = carried;
+    try {
+      this.#load(source.mermaid, extend, { emitChange: false });
+      this.#snapshot = this.#doc?.getSource() ?? null;
+      this.#emitHistory();
+      // forcé : recharger le même texte re-résout (bouton
+      // « Recharger » de l'hôte = re-setSource)
+      this.#syncReferences({ force: true });
+    } finally {
+      this.#carried = null;
+    }
+    if (selection.length > 0 && this.#doc !== null) {
+      const known = new Set(this.#itemsNow().map((item) => item.id));
+      this.#selection = selection.filter((id) => known.has(id));
+      this.#render();
+    }
+  }
+
+  /** La place dessinée de chaque boîte et note (annexe ou mémoire —
+   * pas une place provisoire, calculée sans le contenu). */
+  #drawnPositions(): Map<string, Position> {
+    const positions = new Map<string, Position>();
+    const doc = this.#doc;
+    if (doc === null) {
+      return positions;
+    }
+    for (const id of this.#layoutTargets()) {
+      const position = doc.placedPositionOf(id);
+      if (position !== null) {
+        positions.set(id, position);
+      }
+    }
+    return positions;
   }
 
   /** → { mermaid, extend } — réécriture sans perte. */
@@ -1663,6 +1717,17 @@ export class UrbanClassElement extends HTMLElement {
     this.#doc = new UrbanClassDocument(parsed, extend);
     // un autoLayout() en attente visait le document remplacé
     this.#deferredLayout = null;
+    if (this.#carried !== null) {
+      // rechargement en structure=host : une boîte déjà dessinée que
+      // l'annexe ne place pas reste où elle était (en mémoire)
+      for (const id of this.#layoutTargets()) {
+        const position = this.#carried.get(id);
+        if (position !== undefined && this.#doc.extendOf(id).position
+          === undefined) {
+          this.#doc.rememberPosition(id, position);
+        }
+      }
+    }
     for (const warning of parsed.warnings) {
       this.#emitError({
         code: 'DUPLICATE_ID',
@@ -1758,7 +1823,10 @@ export class UrbanClassElement extends HTMLElement {
       // oubliées, et les boîtes sans position attendent le contenu
       // pour être placées d'après leur taille réelle
       this.#referencesPending = true;
-      doc.forgetMemoryPositions();
+      // sauf celles gardées d'un rechargement en structure=host :
+      // calculées avec le contenu, elles sont justes
+      doc.forgetMemoryPositions(
+        new Set(this.#carried === null ? [] : this.#carried.keys()));
     }
     this.#render();
     const failed: string[] = [];
@@ -2017,7 +2085,8 @@ export class UrbanClassElement extends HTMLElement {
         zoom: this.#zoom,
         sourceText: this.#pendingText ?? this.#currentText(),
         sourceError: this.#sourceError,
-        readOnly: this.readonly,
+        // structure=host : le texte appartient à l'hôte
+        readOnly: this.readonly || this.structure === 'host',
         inline: null,
         connect: null,
         tools: null,
@@ -2910,9 +2979,11 @@ export class UrbanClassElement extends HTMLElement {
       label?: string;
       cardinality?: { from?: string | null; to?: string | null };
       identifying?: boolean;
-    }): string => {
+    }): string | null => {
       const id = this.insertRelation({ from, to, ...relation });
-      this.#setSelection([ id ], { emit: false });
+      if (id !== null) {
+        this.#setSelection([ id ], { emit: false });
+      }
       return id;
     };
     const accepted = this.dispatchEvent(new CustomEvent(CONNECT_EVENT, {
@@ -3012,16 +3083,21 @@ export class UrbanClassElement extends HTMLElement {
       return;
     }
     try {
+      // structure=host : une demande part, rien n'est posé (id null)
       if (tool === 'note') {
         const id = this.insertNote({ text: 'Note', position: at });
-        this.#setSelection([ id ], { emit: true });
-        this.#openInline(id, 'text');
+        if (id !== null) {
+          this.#setSelection([ id ], { emit: true });
+          this.#openInline(id, 'text');
+        }
       } else {
         const id = this.insertBox({
           id: this.#defaultBoxName(), position: at
         });
-        this.#setSelection([ id ], { emit: true });
-        this.#openInline(id, 'name');
+        if (id !== null) {
+          this.#setSelection([ id ], { emit: true });
+          this.#openInline(id, 'name');
+        }
       }
       this.#render();
     } catch (error) {
@@ -3126,7 +3202,7 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   #onSourceInput(text: string): void {
-    if (this.readonly) {
+    if (this.readonly || this.structure === 'host') {
       return;
     }
     this.#pendingText = text;
@@ -3199,10 +3275,24 @@ export class UrbanClassElement extends HTMLElement {
     }
   }
 
-  #modify(action: () => void): void {
+  /** Applique une modification : une action annulable,
+   * urban-class-change. Avec `request` (modification de structure) et
+   * en structure=host, rien n'est appliqué : la modification est
+   * répétée sur une copie du document — mêmes erreurs qu'en
+   * structure=component — puis urban-class-request est émis. Rend
+   * true si la modification a été appliquée. */
+  #modify(action: () => void, request?: StructureRequest): boolean {
     this.#assertModifiable();
     if (this.#doc === null) {
-      return;
+      return false;
+    }
+    if (request !== undefined && this.structure === 'host'
+      && this.#applyingRequest === 0) {
+      this.#rehearse(action);
+      this.#emitRequest(request);
+      // le geste a pu changer l'état de l'élément (champ refermé…)
+      this.#render();
+      return false;
     }
     const before = this.#doc.getSource();
     action();
@@ -3212,6 +3302,55 @@ export class UrbanClassElement extends HTMLElement {
     this.#emitChange();
     this.#render();
     this.#syncReferences();
+    return true;
+  }
+
+  /** Joue `action` sur une copie du document, pour ses erreurs
+   * seulement : le document et l'état de l'élément restent tels
+   * quels. */
+  #rehearse(action: () => void): void {
+    const real = this.#doc!;
+    const { mermaid, extend } = real.getSource();
+    const parsed = parseDiagram(mermaid);
+    if (!parsed.ok) {
+      return;
+    }
+    this.#doc = new UrbanClassDocument(parsed, extend);
+    this.#rehearsing = true;
+    try {
+      action();
+    } finally {
+      this.#doc = real;
+      this.#rehearsing = false;
+    }
+  }
+
+  /** Émet urban-class-request (structure=host) : l'hôte reçoit une
+   * copie des arguments, et apply() pour faire exécuter la demande
+   * par le composant, une seule fois. */
+  #emitRequest(request: StructureRequest): void {
+    let used = false;
+    const detail: RequestDetail = {
+      action: request.action,
+      args: structuredClone(request.args),
+      apply: () => {
+        if (used) {
+          return undefined;
+        }
+        used = true;
+        this.#applyingRequest++;
+        try {
+          return request.run();
+        } finally {
+          this.#applyingRequest--;
+        }
+      }
+    };
+    this.dispatchEvent(new CustomEvent(REQUEST_EVENT, {
+      detail,
+      bubbles: true,
+      composed: true
+    }));
   }
 
   #restore(state: ClassSource): void {
@@ -3341,10 +3480,14 @@ export class UrbanClassElement extends HTMLElement {
   // Méthodes d'édition (epic Socle : positions et annexe)
   // -------------------------------------------------------------------
 
-  /** Modifie un item : champs du modèle et/ou entrée d'annexe. */
+  /** Modifie un item : champs du modèle et/ou entrée d'annexe. En
+   * structure=host, seul un patch de position s'applique ; tout autre
+   * patch devient une demande. */
   update(id: string, patch: Record<string, unknown>): void {
     let renames = new Map<string, string>();
-    this.#modify(() => {
+    const positionOnly = Object.keys(patch)
+      .every((key) => key === 'position');
+    const applied = this.#modify(() => {
       this.#assertNotLocked(id);
       const doc = this.#doc!;
       const items = doc.getModelItems();
@@ -3423,8 +3566,12 @@ export class UrbanClassElement extends HTMLElement {
         this.#afterRename(id, nextId);
       }
       doc.touch();
+    }, positionOnly ? undefined : {
+      action: 'update',
+      args: { id, patch },
+      run: () => this.update(id, patch)
     });
-    if (renames.size > 0) {
+    if (applied && renames.size > 0) {
       this.#afterMemberMoves(renames);
     }
   }
@@ -3451,6 +3598,9 @@ export class UrbanClassElement extends HTMLElement {
   /** Après un renommage : la sélection, l'édition sur place, le
    * panneau d'outils et le contenu résolu suivent le nouveau nom. */
   #afterRename(oldId: string, newId: string): void {
+    if (this.#rehearsing) {
+      return;
+    }
     const moved = (id: string): string => id === oldId
       ? newId
       : id.startsWith(`${ oldId }#`)
@@ -3489,6 +3639,10 @@ export class UrbanClassElement extends HTMLElement {
       if (patch.extend !== undefined) {
         this.#doc!.patchDiagramExtend(patch.extend);
       }
+    }, {
+      action: 'updateDiagram',
+      args: { ...patch },
+      run: () => this.updateDiagram(patch)
     });
   }
 
@@ -3583,20 +3737,25 @@ export class UrbanClassElement extends HTMLElement {
   // -------------------------------------------------------------------
 
   /** Ajoute une boîte (classe ou entité), placée à `position` si
-   * donnée (aimantée sur grid), automatiquement sinon. Rend son id. */
+   * donnée (aimantée sur grid), automatiquement sinon. Rend son id ;
+   * en structure=host, null (une demande est émise). */
   insertBox(spec: {
     id: string;
     label?: string;
     position?: { x: number; y: number };
-  }): string {
-    this.#modify(() => {
+  }): string | null {
+    const applied = this.#modify(() => {
       const doc = this.#doc!;
       doc.insertBox(spec.id, spec.label ?? null);
       if (spec.position !== undefined) {
         doc.setPosition(spec.id, this.#snap(spec.position));
       }
+    }, {
+      action: 'insertBox',
+      args: { ...spec },
+      run: () => this.insertBox(spec)
     });
-    return spec.id;
+    return applied ? spec.id : null;
   }
 
   /** Ajoute un membre (class) ou un attribut (er) à une boîte, au rang
@@ -3605,9 +3764,9 @@ export class UrbanClassElement extends HTMLElement {
     boxId: string,
     member: { name: string } & Record<string, unknown>,
     index?: number
-  ): string {
+  ): string | null {
     let id = '';
-    this.#modify(() => {
+    const applied = this.#modify(() => {
       if (this.#isReferenced(boxId)) {
         throw new UrbanClassError('REFERENCE_LOCKED',
           `le contenu de ${ boxId } appartient au schéma référencé`,
@@ -3616,8 +3775,14 @@ export class UrbanClassElement extends HTMLElement {
       id = this.#doc!.insertMember(
         boxId, member as Parameters<
           UrbanClassDocument['insertMember']>[1], index);
+    }, {
+      action: 'insertMember',
+      args: index === undefined
+        ? { boxId, member: { ...member } }
+        : { boxId, member: { ...member }, index },
+      run: () => this.insertMember(boxId, member, index)
     });
-    return id;
+    return applied ? id : null;
   }
 
   /** Ajoute une relation entre deux boîtes existantes — nommées, ou
@@ -3631,12 +3796,16 @@ export class UrbanClassElement extends HTMLElement {
     label?: string;
     cardinality?: { from?: string | null; to?: string | null };
     identifying?: boolean;
-  }): string {
+  }): string | null {
     let id = '';
-    this.#modify(() => {
+    const applied = this.#modify(() => {
       id = this.#doc!.insertRelation(spec);
+    }, {
+      action: 'insertRelation',
+      args: { ...spec },
+      run: () => this.insertRelation(spec)
     });
-    return id;
+    return applied ? id : null;
   }
 
   /** Ajoute une note (genre class), libre ou rattachée à une boîte.
@@ -3645,16 +3814,20 @@ export class UrbanClassElement extends HTMLElement {
     for?: string;
     text: string;
     position?: { x: number; y: number };
-  }): string {
+  }): string | null {
     let id = '';
-    this.#modify(() => {
+    const applied = this.#modify(() => {
       const doc = this.#doc!;
       id = doc.insertNote({ for: spec.for, text: spec.text });
       if (spec.position !== undefined) {
         doc.setPosition(id, this.#snap(spec.position));
       }
+    }, {
+      action: 'insertNote',
+      args: { ...spec },
+      run: () => this.insertNote(spec)
     });
-    return id;
+    return applied ? id : null;
   }
 
   /** Retire des items — une boîte part avec ses relations et ses
@@ -3672,6 +3845,10 @@ export class UrbanClassElement extends HTMLElement {
         this.#assertNotLocked(id);
       }
       this.#doc!.remove(ids);
+    }, {
+      action: 'remove',
+      args: { ids: [ ...ids ] },
+      run: () => this.remove(ids)
     });
     const kept = new Set(
       (this.#doc?.getModelItems() ?? []).map((item) => item.id));

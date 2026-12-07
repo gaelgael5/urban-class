@@ -237,12 +237,18 @@ export class UrbanClassDocument {
   }
 
   /** Oublie les positions mémorisées tant qu'elles n'ont pas été
-   * écrites (document non touché) : les boîtes sans position dans
-   * l'annexe seront replacées au prochain dessin. Sans effet une fois
-   * le document touché — elles sont alors parties dans l'annexe. */
-  forgetMemoryPositions(): void {
-    if (!this.#touched) {
-      this.#memoryPositions.clear();
+   * écrites (document non touché), sauf celles de `keep` : les boîtes
+   * sans position dans l'annexe seront replacées au prochain dessin.
+   * Sans effet une fois le document touché — elles sont alors parties
+   * dans l'annexe. */
+  forgetMemoryPositions(keep: ReadonlySet<string> = new Set()): void {
+    if (this.#touched) {
+      return;
+    }
+    for (const id of [ ...this.#memoryPositions.keys() ]) {
+      if (!keep.has(id)) {
+        this.#memoryPositions.delete(id);
+      }
     }
   }
 
@@ -257,14 +263,20 @@ export class UrbanClassDocument {
   /** La position stockée dans l'annexe, sinon mémorisée, sinon
    * provisoire, sinon null. */
   positionOf(id: string): Position | null {
-    const entry = this.#extend.items[id];
-    const stored = entry?.position;
+    const provisional = this.#provisionalPositions.get(id);
+    return this.placedPositionOf(id)
+      ?? (provisional === undefined ? null : { ...provisional });
+  }
+
+  /** La position stockée dans l'annexe, sinon mémorisée, sinon null —
+   * jamais une position provisoire. */
+  placedPositionOf(id: string): Position | null {
+    const stored = this.#extend.items[id]?.position;
     if (stored !== undefined
       && typeof stored.x === 'number' && typeof stored.y === 'number') {
       return { x: stored.x, y: stored.y };
     }
-    const memory = this.#memoryPositions.get(id)
-      ?? this.#provisionalPositions.get(id);
+    const memory = this.#memoryPositions.get(id);
     return memory === undefined ? null : { ...memory };
   }
 

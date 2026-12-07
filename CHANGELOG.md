@@ -22,6 +22,30 @@ une rupture du contrat est une version majeure).
     ou le descend, la sélection le suit ;
   - chaque modification s'annule ; rien en lecture seule ni sur une
     boîte par référence.
+- **Mode `structure="host"` opérant** (ticket 4bee407b) : l'hôte fait
+  foi sur la structure, le composant ne garde que les positions, la
+  sélection et le zoom.
+  - Toute modification de structure — geste (double-clic, Suppr,
+    Alt + ↑ / ↓, bouton +, boîte à outils, tracé, petite fenêtre) ou
+    méthode (`insert*`, `update`, `updateDiagram`, `remove`) — n'est
+    plus appliquée : le composant émet `urban-class-request` avec
+    `{ action, args, apply }`. En 1.0.x, la propriété existait mais
+    ne faisait rien.
+  - L'hôte exécute la demande puis recharge le texte (`setSource`),
+    ou la fait exécuter par le composant (`detail.apply()`, une
+    action annulable, une seule fois).
+  - Des arguments invalides lèvent les mêmes erreurs qu'en
+    `component` (`UNKNOWN_ID`, `DUPLICATE_ID`…), sans demande.
+  - En `host`, `insert*` rendent `null` (rien n'est inséré) et la vue
+    source est en lecture seule.
+  - Un tracé émet d'abord `urban-class-connect` (annulable) ; non
+    annulé, il devient une demande `insertRelation`.
+  - Rechargé par `setSource` en `host`, une boîte encore présente
+    garde sa place (même placée automatiquement, même par référence),
+    et la sélection garde ce qui existe encore.
+  - Basculer entre `host` et `component` prend effet tout de suite.
+  - Démo : onglet « Hôte », où un hôte factice applique ou refuse
+    les demandes.
 - **`update(id, { index })`** déplace un membre dans sa boîte.
 - **`insertMember`** respecte la forme du texte : dans le bloc
   `{ … }` de la classe, ou en ligne `Boîte : …` si ses membres sont
