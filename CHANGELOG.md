@@ -4,6 +4,58 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [1.0.1] — 2026-12-07
+
+### Corrections
+
+- **Un clic sélectionne à nouveau la boîte, hors lecture seule**
+  (ticket 7fff6bb2, régression de 0.2.0). Le pointeur n'est plus
+  capturé à l'appui sur une boîte, mais seulement quand un vrai
+  glisser commence (au-delà du seuil). Le clic sur une boîte, une
+  relation ou une note sélectionne comme avant et émet
+  `urban-class-select`, Ctrl/Maj+clic compris.
+- **Glisser une boîte la sélectionne** : après le glisser, les
+  flèches agissent sur elle sans clic de plus. Glisser une boîte
+  d'une sélection multiple garde la sélection.
+- **Glisser ne s'emballe plus** quand le dessin se recentre pendant
+  le geste. Le déplacement suit maintenant le chemin du pointeur à
+  l'écran, divisé par le zoom.
+- **Boîtes par référence placées d'après leur taille réelle**
+  (ticket dbd2a7cc). Avant, une boîte `contenu: reference` sans
+  position était placée comme une boîte vide, puis grandissait à
+  l'arrivée de son contenu et chevauchait ses voisines. Désormais :
+  - pendant l'attente, les boîtes sont dessinées en en-tête seul, à
+    des places provisoires sans chevauchement, qui ne bougent pas
+    tant que tout n'est pas arrivé ;
+  - quand tout le contenu est arrivé (ou en échec), les boîtes sans
+    position sont replacées une seule fois, d'après leur taille
+    réelle ;
+  - les boîtes qui ont une position dans l'annexe ne bougent jamais ;
+  - les places provisoires ne sont jamais écrites dans l'annexe.
+
+  Avec un résolveur qui répond tout de suite, aucun mouvement n'est
+  visible. Un résolveur posé après `setSource` replace lui aussi les
+  boîtes, tant qu'aucune modification n'a écrit leurs places.
+- **`autoLayout()` tient compte du contenu résolu** (ticket
+  fdad3b99) : il place d'après les tailles dessinées, et ce sont ces
+  places qui sont écrites dans l'annexe. Appelé pendant l'attente
+  d'un contenu par référence, il s'applique à l'arrivée de ce contenu,
+  en une seule action annulable (un seul `urban-class-change`, à ce
+  moment-là). Les refus (`READONLY`, `UNKNOWN_ID`) restent immédiats ;
+  un `setSource` pendant l'attente annule la demande. Sur une annexe
+  qui porte déjà des places calculées sur des boîtes vides,
+  `autoLayout()` les répare.
+
+### Tests
+
+- Tests à la **vraie souris** de Playwright (commande `realMouse`,
+  `test/support/real-mouse.js`) : ils passent par une vraie capture du
+  pointeur, que les événements synthétiques ne reproduisent pas.
+- Reproduction des tickets dbd2a7cc et fdad3b99
+  (`test/browser/reference-layout.spec.js`) : chevauchements mesurés
+  par `getBBox()`, résolution lente, échec, rechargement, `autoLayout`
+  avant et après la résolution, annulation.
+
 ## [1.0.0] — 2026-12-06
 
 ### Délégué search, search asynchrone, select aligné sur la famille urban-*

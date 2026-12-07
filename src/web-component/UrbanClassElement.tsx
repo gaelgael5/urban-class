@@ -1254,12 +1254,17 @@ export class UrbanClassElement extends HTMLElement {
     armed?: boolean;
   } | null = null;
   /** Déplacement en cours (appui sur une boîte puis glissement), en
-   * coordonnées diagramme ; rien n'est écrit avant le relâchement. */
+   * coordonnées diagramme ; rien n'est écrit avant le relâchement.
+   * `at - start` est le chemin du pointeur à l'écran divisé par le
+   * zoom : le dessin peut se recentrer ou glisser pendant le geste
+   * (il grandit), la boîte suit quand même le pointeur. */
   #drag: {
     pointerId: number;
     ids: string[];
     start: Position;
     at: Position;
+    startClientX: number;
+    startClientY: number;
     moved: boolean;
     origin: Map<string, Position>;
   } | null = null;
@@ -1296,6 +1301,14 @@ export class UrbanClassElement extends HTMLElement {
   #resolveGeneration = 0;
   /** Dernier état (boîtes marquées + références) déjà résolu. */
   #referenceSignature = '';
+  /** true tant qu'une résolution (avec résolveur) attend des
+   * réponses : les boîtes sans position sont placées provisoirement
+   * (tailles encore fausses), puis replacées une fois, à l'arrivée de
+   * tout le contenu (tickets dbd2a7cc, fdad3b99). */
+  #referencesPending = false;
+  /** autoLayout() appelé pendant l'attente : appliqué à l'arrivée du
+   * contenu, en une seule action (ids null : tout le diagramme). */
+  #deferredLayout: { ids: string[] | null } | null = null;
   #undoStack: ClassSource[] = [];
   #redoStack: ClassSource[] = [];
   #snapshot: ClassSource | null = null;
@@ -1591,6 +1604,8 @@ export class UrbanClassElement extends HTMLElement {
     }
     this.#sourceError = null;
     this.#doc = new UrbanClassDocument(parsed, extend);
+    // un autoLayout() en attente visait le document remplacé
+    this.#deferredLayout = null;
     for (const warning of parsed.warnings) {
       this.#emitError({
         code: 'DUPLICATE_ID',
@@ -1660,22 +1675,35 @@ export class UrbanClassElement extends HTMLElement {
   #resolveReferences(): void {
     const generation = ++this.#resolveGeneration;
     const hadContent = this.#resolved.size > 0;
+    const wasPending = this.#referencesPending;
     this.#resolved = new Map();
+    this.#referencesPending = false;
     const doc = this.#doc;
     if (doc === null) {
       return;
     }
+    doc.forgetProvisionalPositions();
     const model = doc.getModel();
     const marked = model.boxes
       .filter((box) => box.extend.contenu === 'reference');
     if (marked.length === 0) {
-      if (hadContent) {
+      if (this.#deferredLayout !== null) {
+        this.#settleReferences();
+      } else if (hadContent || wasPending) {
         this.#render();
       }
       return;
     }
-    this.#render();
     const resolver = this.schemaResolver;
+    if (resolver !== null) {
+      // les places déjà calculées l'ont été sans le contenu (boîtes en
+      // en-tête seul) : tant qu'elles ne sont pas écrites, elles sont
+      // oubliées, et les boîtes sans position attendent le contenu
+      // pour être placées d'après leur taille réelle
+      this.#referencesPending = true;
+      doc.forgetMemoryPositions();
+    }
+    this.#render();
     const failed: string[] = [];
     if (resolver === null) {
       for (const box of marked) {
@@ -1686,6 +1714,9 @@ export class UrbanClassElement extends HTMLElement {
             + ' contenu non résolu',
           id: box.id
         });
+      }
+      if (this.#deferredLayout !== null) {
+        this.#settleReferences();
       }
       this.#emitResolved(failed);
       return;
@@ -1723,12 +1754,36 @@ export class UrbanClassElement extends HTMLElement {
             return;
           }
           waiting--;
-          this.#render();
-          if (waiting === 0) {
-            this.#emitResolved(failed);
+          if (waiting > 0) {
+            this.#render();
+            return;
           }
+          this.#settleReferences();
+          this.#emitResolved(failed);
         });
     }
+  }
+
+  /** Tout le contenu est arrivé (ou en échec) : les places
+   * provisoires sont oubliées et les boîtes sans position replacées
+   * une fois, d'après leur taille réelle ; un autoLayout() demandé
+   * pendant l'attente s'applique maintenant. */
+  #settleReferences(): void {
+    this.#referencesPending = false;
+    this.#doc?.forgetProvisionalPositions();
+    const deferred = this.#deferredLayout;
+    this.#deferredLayout = null;
+    if (deferred !== null && this.#doc !== null && !this.readonly) {
+      const known = new Set(this.#layoutTargets());
+      const ids = deferred.ids === null
+        ? undefined
+        : deferred.ids.filter((id) => known.has(id));
+      if (ids === undefined || ids.length > 0) {
+        this.#modify(() => this.#placeAutomatically(ids));
+        return;
+      }
+    }
+    this.#render();
   }
 
   /** Le modèle avec le contenu résolu des boîtes marquées — ce que
@@ -1841,7 +1896,11 @@ export class UrbanClassElement extends HTMLElement {
       model, positions, measure, resolved.fontFamily,
       resolved.fontFamilyMono);
     for (const [ id, position ] of computed) {
-      this.#doc.rememberPosition(id, position);
+      if (this.#referencesPending) {
+        this.#doc.rememberProvisionalPosition(id, position);
+      } else {
+        this.#doc.rememberPosition(id, position);
+      }
     }
     this.#layout = layout;
     return layout;
@@ -2286,6 +2345,10 @@ export class UrbanClassElement extends HTMLElement {
    * Alt ou outil « Relation » armé), sinon le déplacement d'une
    * boîte. Les deux ne coexistent jamais. */
   #canvasDown(event: React.PointerEvent): void {
+    // le clic à ignorer est celui du geste qui finit : un drapeau
+    // resté levé par un geste précédent (relâché sans clic) ne doit
+    // pas avaler le clic de ce nouveau geste
+    this.#suppressClick = false;
     this.#connectDown(event);
     if (this.#connect === null) {
       this.#dragDown(event);
@@ -2331,7 +2394,10 @@ export class UrbanClassElement extends HTMLElement {
    * candidate au déplacement. Le glissement ne commence qu'au-delà
    * d'un petit seuil — en deçà, le relâchement reste un clic de
    * sélection. Si la boîte appartient à la sélection, tout le bloc
-   * sélectionné se déplacera avec elle. */
+   * sélectionné se déplacera avec elle. Le pointeur n'est capturé
+   * qu'au-delà du seuil : capturé dès l'appui, le clic serait livré
+   * à la zone du dessin et non à la boîte, qui ne serait jamais
+   * sélectionnée. */
   #dragDown(event: React.PointerEvent): void {
     if (this.readonly || this.#doc === null
       || this.#view !== 'diagram' || this.#armed !== null
@@ -2359,15 +2425,9 @@ export class UrbanClassElement extends HTMLElement {
     for (const moved of ids) {
       origin.set(moved, this.#doc.positionOf(moved) ?? { x: 0, y: 0 });
     }
-    try {
-      (event.currentTarget as Element)
-        .setPointerCapture(event.pointerId);
-    } catch {
-      // pointeur synthétique (tests) : les événements bouillonnent
-    }
     this.#drag = {
       pointerId: event.pointerId, ids, start: at, at, moved: false,
-      origin
+      startClientX: event.clientX, startClientY: event.clientY, origin
     };
   }
 
@@ -2376,26 +2436,33 @@ export class UrbanClassElement extends HTMLElement {
     if (drag === null || event.pointerId !== drag.pointerId) {
       return;
     }
-    const at = this.#diagramPoint(event);
-    if (at === null) {
-      return;
-    }
-    drag.at = at;
+    const dx = event.clientX - drag.startClientX;
+    const dy = event.clientY - drag.startClientY;
+    drag.at = {
+      x: drag.start.x + dx / this.#zoom,
+      y: drag.start.y + dy / this.#zoom
+    };
     if (!drag.moved) {
-      const dx = (at.x - drag.start.x) * this.#zoom;
-      const dy = (at.y - drag.start.y) * this.#zoom;
       if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
         return;
       }
       drag.moved = true;
+      try {
+        // suivre le glissement même hors de la zone
+        (event.currentTarget as Element)
+          .setPointerCapture(event.pointerId);
+      } catch {
+        // pointeur synthétique (tests) : les événements bouillonnent
+      }
     }
     this.#render();
   }
 
   /** Relâché après glissement : écrit les positions aimantées dans
    * l'annexe — un seul urban-class-change, une seule annulation pour
-   * tout le bloc. Sous le seuil : le clic de sélection suit son
-   * cours. */
+   * tout le bloc — puis sélectionne la boîte déplacée si elle ne
+   * l'était pas (les flèches agissent ensuite sur elle). Sous le
+   * seuil : le clic de sélection suit son cours. */
   #dragUp(event: React.PointerEvent): void {
     const drag = this.#drag;
     if (drag === null || event.pointerId !== drag.pointerId) {
@@ -2416,6 +2483,11 @@ export class UrbanClassElement extends HTMLElement {
           { x: origin.x + dx, y: origin.y + dy }));
       }
     });
+    const selected = new Set(this.#selection
+      .map((id) => this.#movableOf(id)));
+    if (!drag.ids.every((id) => selected.has(id))) {
+      this.#setSelection(drag.ids, { emit: true });
+    }
   }
 
   /** Échap ou pointeur perdu : chaque boîte revient à sa place,
@@ -2904,7 +2976,8 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   /** Encadre une modification : readonly, instantané, événements. */
-  #modify(action: () => void): void {
+  /** Les refus communs à toute modification. */
+  #assertModifiable(): void {
     if (this.readonly) {
       throw new UrbanClassError(
         'READONLY', 'le composant est en lecture seule');
@@ -2912,6 +2985,13 @@ export class UrbanClassElement extends HTMLElement {
     if (this.#doc === null) {
       throw new UrbanClassError(
         'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
+    }
+  }
+
+  #modify(action: () => void): void {
+    this.#assertModifiable();
+    if (this.#doc === null) {
+      return;
     }
     const before = this.#doc.getSource();
     action();
@@ -3195,42 +3275,63 @@ export class UrbanClassElement extends HTMLElement {
   }
 
   /** Replace automatiquement les boîtes et écrit leurs positions —
-   * une seule action annulable. */
+   * une seule action annulable. Les tailles sont celles du dessin
+   * (contenu résolu compris) ; appelé pendant l'attente d'un contenu
+   * par référence, il s'applique à l'arrivée de ce contenu. */
   autoLayout(ids?: string[]): void {
-    this.#modify(() => {
-      const doc = this.#doc!;
-      const model = doc.getModel();
-      const keep = new Map<string, Position>();
-      const all = [
-        ...model.boxes.map((box) => box.id),
-        ...model.notes.map((note) => note.id)
-      ];
-      const subset = ids === undefined ? null : new Set(ids);
-      if (subset !== null) {
-        const known = new Set(all);
-        for (const id of subset) {
-          if (!known.has(id)) {
-            throw new UrbanClassError(
-              'UNKNOWN_ID', `boîte inconnue : ${ id }`, { id });
-          }
+    this.#assertModifiable();
+    if (ids !== undefined) {
+      const known = new Set(this.#layoutTargets());
+      for (const id of ids) {
+        if (!known.has(id)) {
+          throw new UrbanClassError(
+            'UNKNOWN_ID', `boîte inconnue : ${ id }`, { id });
         }
-        for (const id of all) {
-          if (!subset.has(id)) {
-            const position = doc.positionOf(id);
-            if (position !== null) {
-              keep.set(id, position);
-            }
+      }
+    }
+    if (this.#referencesPending) {
+      this.#deferredLayout = { ids: ids === undefined ? null : [ ...ids ] };
+      return;
+    }
+    this.#modify(() => this.#placeAutomatically(ids));
+  }
+
+  /** Les ids que le placement automatique range : boîtes et notes. */
+  #layoutTargets(): string[] {
+    const model = this.#doc?.getModel();
+    return model === undefined ? [] : [
+      ...model.boxes.map((box) => box.id),
+      ...model.notes.map((note) => note.id)
+    ];
+  }
+
+  /** Place toutes les boîtes (ou `ids`, les autres restant où elles
+   * sont) d'après le modèle dessiné, et écrit leurs positions. */
+  #placeAutomatically(ids: string[] | undefined): void {
+    const doc = this.#doc;
+    const model = this.#modelNow();
+    if (doc === null || model === null) {
+      return;
+    }
+    const keep = new Map<string, Position>();
+    if (ids !== undefined) {
+      const subset = new Set(ids);
+      for (const id of this.#layoutTargets()) {
+        if (!subset.has(id)) {
+          const position = doc.positionOf(id);
+          if (position !== null) {
+            keep.set(id, position);
           }
         }
       }
-      const resolved = resolvedPalette(this);
-      const { computed } = layoutDiagram(
-        model, keep, measure, resolved.fontFamily,
-        resolved.fontFamilyMono);
-      for (const [ id, position ] of computed) {
-        doc.setPosition(id, position);
-      }
-    });
+    }
+    const resolved = resolvedPalette(this);
+    const { computed } = layoutDiagram(
+      model, keep, measure, resolved.fontFamily,
+      resolved.fontFamilyMono);
+    for (const [ id, position ] of computed) {
+      doc.setPosition(id, position);
+    }
   }
 
   // -------------------------------------------------------------------

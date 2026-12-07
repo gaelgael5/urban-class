@@ -187,7 +187,7 @@ methodes:
   "insertNote({ for?, text, position? })": "genre class"
   "remove(ids)": "retirer une boîte retire ses relations"
   "moveTo(id, { x, y })": "position d'une boîte ou d'une note, aimantée sur grid"
-  "autoLayout(ids?)": "replace automatiquement toutes les boîtes (ou celles données) et écrit leurs positions ; une seule action annulable"
+  "autoLayout(ids?)": "replace automatiquement toutes les boîtes (ou celles données) d'après leur taille dessinée (contenu résolu compris) et écrit leurs positions ; une seule action annulable ; appelé pendant l'attente d'un contenu par référence, il s'applique à l'arrivée de ce contenu (urban-class-change émis à ce moment ; READONLY et UNKNOWN_ID restent immédiats ; un setSource entre-temps annule la demande)"
   "importMermaid(text)": "→ { warnings } — remplace le document (annexe vide, identifiants attribués tout de suite, historique remis à zéro, un change émis) ; texte illisible : PARSE_ERROR ou UNSUPPORTED_DIAGRAM levée, document courant intact"
   "importPlantUml(text)": "→ { warnings } — diagramme de classes PlantUML → classDiagram puis importMermaid ; avertissements PLANTUML_UNSUPPORTED (ligne, motif) aussi émis en urban-class-error ; autre genre PlantUML (séquence, entité-relation…) : UNSUPPORTED_DIAGRAM levée, document courant intact"
   "exportMermaid({ withIds })": "→ string, lisible par Mermaid 11 (withIds par défaut : true)"
@@ -258,6 +258,7 @@ comportements:
   contenu_reference:
     marquage: "items.<id>.contenu: reference dans l'annexe — la boîte tire ses membres (class) ou attributs (er) de l'objet pointé par items.<id>.reference, au lieu du Mermaid"
     resolution: au chargement et à chaque changement du marquage, sans bloquer — le dessin s'affiche tout de suite (boîtes marquées en en-tête seul) et se complète à l'arrivée des réponses ; les réponses d'un chargement périmé sont ignorées
+    placement: "pendant l'attente, une boîte sans position dans l'annexe est placée provisoirement (en-tête seul, sans chevauchement) ; quand toutes les réponses sont arrivées (ou en échec), les boîtes sans position sont replacées une fois, d'après leur taille réelle ; une boîte qui a une position ne bouge pas ; les places provisoires ne sont jamais écrites dans l'annexe"
     conversion: "JSON Schema → contenu : title → libellé affiché ; properties dans l'ordre → attributs ; type/format → type (integer → int, number → decimal, boolean → bool, date → date, date-time → datetime, uuid → uuid, array → list, object → object, défaut string) ; x-keys → clés PK/FK/UK (genre er) ; description → commentaire (genre er) ; genre class : attributs publics +type nom"
     stockage: getSource() n'écrit JAMAIS le contenu résolu ; getModel() l'expose (ids <boîte>#<rang>) ; proprietes_exclues s'applique au contenu résolu
     rechargement: la détection d'un changement du schéma source et le rechargement (re-setSource) appartiennent à l'hôte
