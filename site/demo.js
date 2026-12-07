@@ -582,7 +582,13 @@ const PAGE = `
           une autre : la démo annule
           <code>urban-class-connect</code> et ouvre une petite fenêtre
           (type, cardinalités) avant d'appeler
-          <code>apply(relation)</code>.</p>
+          <code>apply(relation)</code>. Double-cliquez une ligne de
+          membre pour la réécrire en syntaxe Mermaid
+          (<code>+payer(int montant) bool</code>,
+          <code>string id PK</code>) ; le <strong>+</strong> sous une
+          boîte sélectionnée ajoute des lignes à la suite ;
+          <kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd> réordonne le membre
+          sélectionné, <kbd>Suppr</kbd> le retire.</p>
         <div id="messages" class="messages" aria-live="polite"></div>
       </div>
       <urban-class id="editeur"></urban-class>
@@ -601,6 +607,8 @@ const PAGE = `
           data-onglet="annexe" aria-selected="false">Annexe</button>
         <button type="button" role="tab" id="onglet-modele"
           data-onglet="modele" aria-selected="false">Modèle</button>
+        <button type="button" role="tab" id="onglet-hote"
+          data-onglet="hote" aria-selected="false">Hôte</button>
       </div>
       <div class="onglet" role="tabpanel" data-panneau="proprietes"
         aria-labelledby="onglet-proprietes">
@@ -621,6 +629,23 @@ const PAGE = `
         aria-labelledby="onglet-modele" hidden>
         <div class="legende">getModel()</div>
         <pre id="modele"></pre>
+      </div>
+      <div class="onglet" role="tabpanel" data-panneau="hote"
+        aria-labelledby="onglet-hote" hidden>
+        <div class="legende">structure="host" → urban-class-request
+          { action, args, apply }</div>
+        <label class="hote-mode">
+          <input id="structure-hote" type="checkbox">
+          Structure tenue par l'hôte
+        </label>
+        <p class="aide">Cochée, le composant ne change plus lui-même
+          la structure : ajouter, renommer, supprimer, éditer un
+          membre ou tracer une relation envoie une
+          <strong>demande</strong>, listée ci-dessous, et le dessin ne
+          bouge pas. Cet hôte factice l'exécute après confirmation
+          (<code>detail.apply()</code>) ou la refuse. Déplacer une
+          boîte, sélectionner et zoomer restent directs.</p>
+        <div id="demandes" class="demandes"></div>
       </div>
     </aside>
   </main>
@@ -1042,6 +1067,52 @@ export function wire(mod, { fixturesBase = './' } = {}) {
   for (const tab of app.querySelectorAll('[data-onglet]')) {
     tab.addEventListener('click', () => showTab(tab.dataset.onglet));
   }
+
+  // Onglet « Hôte » : structure tenue par l'hôte (structure="host").
+  // Chaque modification de structure arrive en urban-class-request ;
+  // cet hôte factice la montre et l'exécute après confirmation par
+  // detail.apply() (Ossie, lui, l'exécute sur son domaine puis
+  // recharge le texte par setSource).
+  const demandes = document.getElementById('demandes');
+  document.getElementById('structure-hote').addEventListener('change',
+    (event) => {
+      editor.structure = event.target.checked ? 'host' : 'component';
+      say(`structure = "${ editor.structure }"`);
+    });
+  editor.addEventListener('urban-class-request', (event) => {
+    const { action, args, apply } = event.detail;
+    const card = document.createElement('div');
+    card.className = 'demande';
+    const title = document.createElement('div');
+    title.className = 'demande-titre';
+    title.textContent = action;
+    const body = document.createElement('pre');
+    body.textContent = JSON.stringify(args, null, 2);
+    const buttons = document.createElement('div');
+    buttons.className = 'actions';
+    const accept = document.createElement('button');
+    accept.textContent = 'Appliquer';
+    const refuse = document.createElement('button');
+    refuse.textContent = 'Refuser';
+    buttons.append(accept, refuse);
+    card.append(title, body, buttons);
+    demandes.prepend(card);
+    showTab('hote');
+    accept.addEventListener('click', () => {
+      card.remove();
+      try {
+        apply();
+        say(`${ action } appliquée par l'hôte (apply)`);
+      } catch (error) {
+        say(`${ action } : ${ error.code ?? error.name } — ${
+          error.message }`, true);
+      }
+    });
+    refuse.addEventListener('click', () => {
+      card.remove();
+      say(`${ action } refusée par l'hôte : rien ne change`);
+    });
+  });
 
   // Grille de propriétés de l'HÔTE, dans l'onglet « Propriétés » :
   // la page appelle preventDefault() sur urban-class-select et

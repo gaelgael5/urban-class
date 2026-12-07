@@ -35,6 +35,8 @@ interface Pen {
   selected: ReadonlySet<string>;
   /** id → info-bulle du marqueur de lien (annexe : reference). */
   hints: ReadonlyMap<string, string>;
+  /** Zones de clic invisibles (dessin vivant seulement). */
+  hitAreas: boolean;
 }
 
 /** L'info-bulle du marqueur de lien d'un élément portant une
@@ -186,7 +188,12 @@ function renderEntityBox(pen: Pen, box: BoxLayout): void {
     const tooltip = row.comment !== null
       ? `<title>${ escapeXml(row.comment) }</title>`
       : '';
-    parts.push(`<g ${ itemAttrs(pen, row.id) }>${ tooltip }`
+    // la ligne entière se désigne, colonnes et espaces compris
+    const hit = pen.hitAreas
+      ? `<rect x="${ x }" y="${ rowY }" width="${ width }"`
+        + ` height="${ LINE_H }" fill="none" pointer-events="all"/>`
+      : '';
+    parts.push(`<g ${ itemAttrs(pen, row.id) }>${ tooltip }${ hit }`
       + `<text x="${ typeX }" y="${ rowY + 13 }"`
       + ` font-size="${ FONT_SIZE }" font-family="${
         escapeXml(palette.fontFamilyMono) }"`
@@ -238,6 +245,25 @@ function renderToolsToggle(pen: Pen, box: BoxLayout): void {
     + ` L ${ cx - 1.5 } ${ y + 2.5 }" fill="none"`
     + ` stroke="${ palette.accent }" stroke-width="1.5"`
     + ` stroke-linecap="round" stroke-linejoin="round"/></g>`);
+}
+
+/** Bouton « + » au milieu du bord bas d'une boîte : ajoute une ligne
+ * de membre (contrat : comportements.membres) — dessin vivant
+ * seulement, montré par CSS quand la boîte est sélectionnée. */
+function renderAddMember(pen: Pen, box: BoxLayout): void {
+  const { palette, parts } = pen;
+  const { x, y, width, height } = box.rect;
+  const cx = x + width / 2;
+  const cy = y + height;
+  parts.push(`<g class="uc-add-member"`
+    + ` data-add-member-for="${ escapeXml(box.id) }">`
+    + `<title>Ajouter un membre</title>`
+    + `<circle cx="${ cx }" cy="${ cy }" r="7"`
+    + ` fill="${ palette.surface }" stroke="${ palette.accent }"`
+    + ` stroke-width="1.5"/>`
+    + `<path d="M ${ cx - 3.5 } ${ cy } H ${ cx + 3.5 } M ${ cx }`
+    + ` ${ cy - 3.5 } V ${ cy + 3.5 }" stroke="${ palette.accent }"`
+    + ` stroke-width="1.5" stroke-linecap="round"/></g>`);
 }
 
 function renderNoteBox(pen: Pen, box: BoxLayout): void {
@@ -494,20 +520,34 @@ export interface RenderResult {
   height: number;
 }
 
+/** Options du dessin vivant (l'export n'en passe aucune). */
+export interface LiveOptions {
+  /** Ids dont les éléments portent data-selected (surlignage CSS
+   * côté élément). */
+  selected?: ReadonlySet<string>;
+  /** Poignées de tracé et bouton « + » d'ajout de membre. */
+  handles?: boolean;
+  /** Bouton du panneau d'outils des éléments. */
+  tools?: boolean;
+  /** Zones de clic invisibles (ligne d'entité entière) : le dessin
+   * vivant, jamais l'export. */
+  hitAreas?: boolean;
+}
+
 /**
  * Le contenu SVG du diagramme (sans l'élément <svg> enveloppant).
  * `unknownCount` : nombre de lignes non interprétées, signalées par
- * un repère discret. `selected` : ids dont les éléments portent
- * data-selected (surlignage CSS côté élément).
+ * un repère discret.
  */
 export function renderDiagram(
   model: ClassModel,
   layout: Layout,
   palette: Palette,
   unknownCount = 0,
-  selected: ReadonlySet<string> = new Set(),
-  handles = false,
-  tools = false
+  {
+    selected = new Set(), handles = false, tools = false,
+    hitAreas = false
+  }: LiveOptions = {}
 ): string {
   // marqueur de lien : boîtes, membres et relations portant une
   // reference d'annexe (contrat, annexe.items)
@@ -529,7 +569,13 @@ export function renderDiagram(
     collect(relation);
   }
 
-  const pen: Pen = { palette, parts: [], selected, hints };
+  // boîtes dont le contenu appartient au schéma référencé : pas
+  // d'ajout de membre (REFERENCE_LOCKED)
+  const locked = new Set(model.boxes
+    .filter((box) => box.extend.contenu === 'reference')
+    .map((box) => box.id));
+
+  const pen: Pen = { palette, parts: [], selected, hints, hitAreas };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
 
   for (const noteEdge of layout.noteEdges) {
@@ -558,6 +604,9 @@ export function renderDiagram(
       }
       if (tools) {
         renderToolsToggle(pen, box);
+      }
+      if (handles && !locked.has(box.id)) {
+        renderAddMember(pen, box);
       }
       pen.parts.push('</g>');
     }

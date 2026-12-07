@@ -48,7 +48,7 @@ formats:
     identifiants:
       boites: l'identifiant d'une classe ou d'une entité est son nom Mermaid, pas de commentaire
       autres: un commentaire « %% @<id> » placé sur la ligne juste avant une relation ou une note
-      membres: un attribut ou une méthode est désigné par « <id de la boîte>#<rang> » (rang à partir de 0, dans l'ordre du texte) ; pas de commentaire
+      membres: un attribut ou une méthode est désigné par « <id de la boîte>#<rang> » (rang à partir de 0, dans l'ordre du texte) ; pas de commentaire ; quand un ajout, un retrait ou un déplacement décale les rangs, les entrées d'annexe des membres (items.<boîte>#<rang>) suivent leur membre, et celles d'un membre retiré (ou d'une boîte retirée) disparaissent
       generation: un élément sans identifiant en reçoit un au chargement (en mémoire), écrit à la prochaine modification ; calcul déterministe, identique dans le parseur Python
       format_id: "<préfixe>-<4 à 8 caractères base36>   # r- relation, n- note"
     lignes_inconnues: conservées telles quelles à leur place, affichées si possible, non sélectionnables
@@ -160,7 +160,7 @@ proprietes:
   readonly: { type: boolean, defaut: false }
   toolbox: { type: "default|none", defaut: default, role: "none masque la boîte à outils intégrée (l'hôte fournit la sienne)" }
   view: { type: "diagram|source", defaut: diagram }
-  structure: { type: "component|host", defaut: component, attribut: structure, role: "host : le composant ne modifie lui-même que les positions, la sélection et l'affichage ; toute modification de structure (ajout, retrait, renommage, membres, relations) devient une demande annulable urban-class-request que l'hôte exécute en rechargeant le texte (setSource ou apply)" }
+  structure: { type: "component|host", defaut: component, attribut: structure, role: "host : le composant ne modifie lui-même que les positions, la sélection et l'affichage ; toute autre modification (ajout, retrait, renommage, libellés, membres, relations, notes, annexe hors positions), qu'elle vienne d'un geste (double-clic, Suppr, Alt + ↑ / ↓, bouton +, boîte à outils, tracé, petite fenêtre) ou d'une méthode (insert*, update, updateDiagram, remove), n'est pas appliquée et devient une demande urban-class-request ; l'hôte l'exécute puis recharge le texte (setSource), ou la fait exécuter par le composant (detail.apply()). Les arguments invalides lèvent les mêmes erreurs qu'en component, sans demande. La vue source est en lecture seule. Lu à chaque modification : basculer en cours de session prend effet tout de suite" }
   grid: { type: number, defaut: 8, attribut: grid, role: "pas d'aimantation des positions en px (0 = pas d'aimantation)" }
   icons: { type: "object { nom: svg }", defaut: "{}", role: "comme urban-sequence ; une boîte les reçoit par l'annexe (items.<id>.icon)" }
   itemTools: { type: "[{ name, label, svg }]", defaut: "[]", role: "outils d'objet injectés par l'hôte : un chevron au coin haut-droit d'une boîte survolée ou sélectionnée déplie ces icônes SVG vers le bas, à droite de l'objet (libellé au survol) ; un clic émet urban-class-tool et referme ; liste vide ou readonly = pas de chevron ; jamais dans l'export" }
@@ -171,18 +171,18 @@ proprietes:
   canRedo: { type: boolean, lecture_seule: true }
 
 methodes:
-  "setSource({ mermaid, extend })": "charge le diagramme et son annexe (extend facultatif) ; vide l'historique"
+  "setSource({ mermaid, extend })": "charge le diagramme et son annexe (extend facultatif) ; vide l'historique ; en structure=host (l'hôte recharge après une demande), une boîte ou une note encore présente que l'annexe ne place pas garde sa place dessinée (en mémoire, écrite à la prochaine modification), et la sélection garde les éléments encore présents"
   "getSource()": "→ { mermaid, extend } — réécriture sans perte (commentaires, ordre, lignes inconnues), positions comprises"
   "getModel()": "→ voir modele.Modele"
   "getDiagramSvg()": "→ Promise<string>, pour une vignette"
   "select(id)": "→ boolean — sélectionne comme un clic : émet urban-class-select (sans ouvrir la petite fenêtre, faute de point de clic) et amène la sélection dans la zone visible sans changer le zoom ; un identifiant (celui que search rend, ou tout id d'item : membre, note…) ou une liste ; rend false sans rien changer quand un identifiant est inconnu ou qu'aucun diagramme n'est chargé ; ne modifie jamais le document (aucun urban-class-change), marche en lecture seule ; un identifiant qui n'est pas une chaîne lève une TypeError"
   "search(texte)": "→ Promise<[ObjectMatch]>, ObjectMatch = { id, label } — cherche parmi les objets du diagramme : boîtes (classes, entités) et relations ; ni les membres, ni les notes. Trouvé : le libellé contient le texte, sans tenir compte de la casse, des accents ni des espaces répétés ; le libellé est le nom dessiné (libellé de la boîte ou de la relation), ou l'id pour un objet sans nom ; l'id n'est pas cherché. Ordre : d'abord les libellés qui commencent par le texte, puis les autres ; dans chaque groupe, ordre alphabétique du libellé (collation 'fr', numérique), puis de l'id. Texte vide : tous les objets. Aucun diagramme chargé : []. Texte qui n'est pas une chaîne : la promesse rejette une TypeError. Avec le délégué search, l'hôte choisit le résultat (delegues.search). Lecture seule : ni document, ni sélection, ni événement"
   "getSelection()": "→ [Item]"
-  # édition (toutes émettent urban-class-change ; en structure=host, seules moveTo et autoLayout s'appliquent, les autres émettent urban-class-request)
-  "update(id, patch)": "modifie un item (champs du modèle et/ou extend) ; patch.id sur une boîte la renomme — toutes les lignes qui la citent (relations, notes, membres, annotations) sont réécrites et ses entrées d'annexe suivent (nom pris → DUPLICATE_ID, invalide → INVALID_NAME, ligne non comprise par le parseur citant le nom → RENAME_BLOCKED)"
+  # édition (toutes émettent urban-class-change ; en structure=host, seules les positions s'appliquent — moveTo, autoLayout, update avec un patch de position seule — les autres émettent urban-class-request, et insert* rendent null ; importMermaid et importPlantUml chargent un document, comme setSource, et restent directes)
+  "update(id, patch)": "modifie un item (champs du modèle et/ou extend) ; patch.id sur une boîte la renomme — toutes les lignes qui la citent (relations, notes, membres, annotations) sont réécrites et ses entrées d'annexe suivent (nom pris → DUPLICATE_ID, invalide → INVALID_NAME, ligne non comprise par le parseur citant le nom → RENAME_BLOCKED) ; patch.index sur un membre le déplace à ce rang dans sa boîte (borné au premier et au dernier rang ; pas un nombre → TypeError) — le membre change d'id, son annexe et la sélection le suivent, en une seule action annulable"
   "updateDiagram({ extend })": "comme urban-sequence"
   "insertBox({ id, label?, position? })": "classe (genre class) ou entité (genre er)"
-  "insertMember(boxId, member, index?)": ""
+  "insertMember(boxId, member, index?)": "→ id du membre ajouté — member : champs de modele.Member (class) ou modele.Attribute (er), sans kind ni id ; index : rang du nouveau membre (inséré avant le membre de ce rang), absent ou au-delà du dernier : à la fin. La ligne prend la forme de ses voisines : dans le bloc { … } de la classe, ou en ligne « Boîte : … » si les membres sont écrits ainsi ; une boîte sans membre reçoit un bloc. Boîte inconnue → UNKNOWN_ID ; boîte par référence → REFERENCE_LOCKED"
   "insertRelation({ from, to, type?, label?, cardinality? })": "from/to : nom de boîte, ou { cle } résolu par reference.cle de l'annexe (introuvable → UNKNOWN_ID, portée par plusieurs boîtes → DUPLICATE_ID) ; type par défaut : association (class) ; exactly-one / zero-or-more (er)"
   "insertNote({ for?, text, position? })": "genre class"
   "remove(ids)": "retirer une boîte retire ses relations"
@@ -208,8 +208,10 @@ evenements:
     defaut: "la relation est insérée avec le type par défaut, puis sélectionnée"
     preventDefault: "rien n'est inséré ; l'hôte complète (ex. choix des colonnes d'une relation Ossie) puis appelle apply ou recharge le texte"
   urban-class-request:
-    detail: { action: "insertBox|insertMember|insertRelation|insertNote|update|remove", args: object }
-    moment: en structure=host, à la place de la modification de structure
+    detail: { action: "insertBox|insertMember|insertRelation|insertNote|update|updateDiagram|remove", args: object, apply: "() => résultat de la méthode" }
+    moment: en structure=host, à la place de la modification de structure (rien n'est appliqué, aucun urban-class-change)
+    args: "une copie des arguments de la méthode action : l'objet passé pour insertBox, insertRelation, insertNote et updateDiagram ; { id, patch } pour update ; { boxId, member, index? } pour insertMember ; { ids } pour remove. Un geste produit les arguments complets (ex. boîte à outils : { id: Classe1, position } ; tracé : { from, to }, plus les cardinalités par défaut en genre er)"
+    apply: "fait exécuter la demande par le composant, telle qu'émise, comme en structure=component (une action annulable de son historique, urban-class-change) et rend ce que rend la méthode ; une seule fois — les appels suivants ne font rien et rendent undefined ; erreurs de la méthode levées (document changé entre-temps)"
   urban-class-tool: { detail: { tool: string, id: string }, moment: "l'utilisateur a cliqué un outil d'objet (itemTools) sur la boîte id — l'action appartient à l'hôte, le composant ne fait rien d'autre" }
   urban-class-resolved: { detail: { failed: "[id]" }, moment: "toutes les boîtes marquées contenu: reference d'un chargement sont réglées (résolues ou en échec) ; failed liste celles en échec" }
   urban-class-error:   { detail: { code: string, message: string, line: "int, facultatif", id: "string, facultatif" } }
@@ -269,7 +271,7 @@ comportements:
     readonly: pas de déplacement
   trace:
     geste: "glisser depuis la poignée d'une boîte (ou Alt + appui) jusqu'à une autre boîte : urban-class-connect est émis ; vers la même boîte : relation réflexive ; relâché dans le vide ou Échap : rien ; pendant le tracé le curseur est une croix et, au survol d'une boîte cible, il change pour montrer que le dépôt est possible"
-  membres: "double-clic sur une ligne de membre : édition sur place du texte de la ligne en syntaxe Mermaid (ex. « +String nom », « string id PK ») ; Entrée valide, Échap annule ; un bouton + en bas de la boîte sélectionnée ajoute une ligne ; Suppr sur un membre sélectionné le retire"
+  membres: "double-clic sur une ligne de membre : édition sur place du texte de la ligne en syntaxe Mermaid (ex. « +String nom », « +payer(int montant) bool », « string id PK \"commentaire\" ») ; Entrée ou quitter le champ valide, Échap annule ; texte vide ou inchangé : rien. Un texte que le parseur ne relit pas comme un seul membre est refusé : rien n'est écrit, urban-class-error PARSE_ERROR ; sur Entrée le champ reste ouvert et signalé (aria-invalid), en quittant le champ il se ferme. Un bouton + en bas de la boîte sélectionnée ouvre une ligne vide sous la boîte : Entrée l'ajoute à la fin (insertMember) et ouvre la suivante, Échap arrête. Suppr sur un membre sélectionné le retire ; Alt + ↑ / ↓ le monte ou le descend dans sa boîte (update, patch.index), la sélection le suit. Chaque modification est une action annulable ; rien de tout cela en lecture seule, ni sur une boîte par référence (ni champ, ni bouton +)"
   placement_auto: "graphe en couches ; héritage et réalisation orientés vers le haut (genre class) ; sans chevauchement ; déterministe : le même texte donne les mêmes positions"
   reorganiser: "un bouton « Réorganiser » dans la barre replace tout le diagramme, ou la sélection si elle n'est pas vide, par autoLayout (même moteur que le placement automatique) ; inactif en lecture seule"
   boite_a_outils:

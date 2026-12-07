@@ -149,6 +149,40 @@ export function memberDisplayText(member: {
   return `${ visibility }${ member.name }${ type }`;
 }
 
+/**
+ * Le cadre d'une ligne de membre dans sa boîte (mêmes pas que le
+ * dessin, render/svg.ts) — là où se pose le champ d'édition sur
+ * place. `memberId` null : la ligne à ajouter, juste sous la boîte.
+ * null si le membre n'est pas dessiné (masqué, ou boîte sans lui).
+ */
+export function memberLineRect(
+  box: BoxLayout,
+  memberId: string | null
+): Rect | null {
+  const { x, y, width, height } = box.rect;
+  if (memberId === null) {
+    return { x, y: y + height, width, height: LINE_H };
+  }
+  let top = y + box.headerHeight;
+  if (box.kind === 'entity') {
+    const rank = box.rows.findIndex((row) => row.id === memberId);
+    return rank < 0 ? null : {
+      x, y: top + PAD_Y / 2 + rank * LINE_H, width, height: LINE_H
+    };
+  }
+  for (const lines of [ box.attributes, box.methods ]) {
+    if (lines.length === 0) {
+      continue;
+    }
+    const rank = lines.findIndex((line) => line.id === memberId);
+    if (rank >= 0) {
+      return { x, y: top + PAD_Y + rank * LINE_H, width, height: LINE_H };
+    }
+    top += PAD_Y + lines.length * LINE_H + PAD_Y;
+  }
+  return null;
+}
+
 /** Mesure une boîte de classe. */
 function measureClassBox(
   box: ClassBox,
