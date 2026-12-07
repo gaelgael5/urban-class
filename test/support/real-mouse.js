@@ -8,7 +8,7 @@
  * du test) ; la commande les convertit en coordonnées de la page en
  * tenant compte de la position et de l'échelle de l'iframe.
  *
- * actions : [{ type: 'move' | 'down' | 'up', x, y, steps? }
+ * actions : [{ type: 'move' | 'down' | 'up' | 'dblclick', x, y, steps? }
  *            | { type: 'key-down' | 'key-up', key }]
  */
 export async function realMouse(context, actions, viewportWidth) {
@@ -33,6 +33,8 @@ export async function realMouse(context, actions, viewportWidth) {
         await mouse.down();
       } else if (action.type === 'up') {
         await mouse.up();
+      } else if (action.type === 'dblclick') {
+        await mouse.dblclick(x, y);
       }
     }
   }

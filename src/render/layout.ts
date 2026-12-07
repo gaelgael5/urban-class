@@ -14,6 +14,7 @@
 import type {
   ClassBox, ClassModel, Entity, Note, Position, Relation
 } from '../contract/types.ts';
+import { genericsToAngles } from '../model/generics.ts';
 import { maxLineWidth, type Measure } from './measure.ts';
 
 export const FONT_SIZE = 13;
@@ -137,12 +138,14 @@ export function memberDisplayText(member: {
   parameters: string | null;
 }): string {
   const visibility = member.visibility ?? '';
+  // génériques à chevrons : List~T~ → List<T> (le texte garde ~T~)
+  const type = member.type !== null
+    ? ` : ${ genericsToAngles(member.type) }`
+    : '';
   if (member.kind === 'method') {
-    const returns = member.type !== null ? ` : ${ member.type }` : '';
-    return `${ visibility }${ member.name }(${ member.parameters ?? '' })${
-      returns }`;
+    return `${ visibility }${ member.name }(${
+      genericsToAngles(member.parameters ?? '') })${ type }`;
   }
-  const type = member.type !== null ? ` : ${ member.type }` : '';
   return `${ visibility }${ member.name }${ type }`;
 }
 
@@ -154,7 +157,7 @@ function measureClassBox(
   monoFamily: string
 ): BoxLayout {
   const title = box.generic !== null
-    ? `${ box.label }~${ box.generic }~`
+    ? `${ box.label }<${ genericsToAngles(box.generic) }>`
     : box.label;
   const annotation = box.annotation !== null
     ? `«${ box.annotation }»`
