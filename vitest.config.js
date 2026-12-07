@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 
 import { versionDefine } from './scripts/package-version.mjs';
+import { realMouse } from './test/support/real-mouse.js';
 
 // In the development container a Chromium matching the pre-installed
 // Playwright lives at a fixed path; CI installs browsers the normal way.
@@ -29,7 +30,9 @@ export default defineConfig({
       }),
       instances: [
         { browser: 'chromium' }
-      ]
+      ],
+      // vraie souris Playwright (capture de pointeur réelle)
+      commands: { realMouse }
     }
   }
 });
