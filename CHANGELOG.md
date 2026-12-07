@@ -4,6 +4,40 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Ajouts
+
+- **Éditer les membres sur le dessin** (ticket 3d086b93) :
+  - double-clic sur une ligne de membre : un champ s'ouvre sur la
+    ligne, avec son texte Mermaid (`+String nom`,
+    `+payer(montant) bool`, `int id PK, FK "commentaire"`). Entrée ou
+    quitter le champ valide, Échap annule ;
+  - un texte que le parseur ne relit pas comme un seul membre est
+    refusé : rien n'est écrit, `urban-class-error` `PARSE_ERROR`, le
+    champ reste ouvert et signalé ;
+  - bouton **+** sous la boîte sélectionnée : une ligne vide en
+    édition ; Entrée l'ajoute et ouvre la suivante ;
+  - **Suppr** retire le membre sélectionné ; **Alt + ↑ / ↓** le monte
+    ou le descend, la sélection le suit ;
+  - chaque modification s'annule ; rien en lecture seule ni sur une
+    boîte par référence.
+- **`update(id, { index })`** déplace un membre dans sa boîte.
+- **`insertMember`** respecte la forme du texte : dans le bloc
+  `{ … }` de la classe, ou en ligne `Boîte : …` si ses membres sont
+  écrits ainsi. Avec `index`, le membre s'insère à ce rang.
+
+### Corrections
+
+- **L'annexe des membres suit leur rang** : quand un ajout, un
+  retrait ou un déplacement décale les rangs (`Client#2` → `Client#1`),
+  la référence ou la description d'un membre reste attachée à ce
+  membre. Retirer un membre ou une boîte retire aussi leurs entrées
+  d'annexe.
+- **Une ligne d'entité se désigne sur toute sa largeur** : un clic
+  entre les colonnes type, nom et clés sélectionne la ligne, plus la
+  boîte.
+
 ## [1.0.2] — 2026-12-07
 
 ### Corrections

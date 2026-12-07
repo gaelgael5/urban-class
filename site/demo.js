@@ -582,7 +582,13 @@ const PAGE = `
           une autre : la démo annule
           <code>urban-class-connect</code> et ouvre une petite fenêtre
           (type, cardinalités) avant d'appeler
-          <code>apply(relation)</code>.</p>
+          <code>apply(relation)</code>. Double-cliquez une ligne de
+          membre pour la réécrire en syntaxe Mermaid
+          (<code>+payer(int montant) bool</code>,
+          <code>string id PK</code>) ; le <strong>+</strong> sous une
+          boîte sélectionnée ajoute des lignes à la suite ;
+          <kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd> réordonne le membre
+          sélectionné, <kbd>Suppr</kbd> le retire.</p>
         <div id="messages" class="messages" aria-live="polite"></div>
       </div>
       <urban-class id="editeur"></urban-class>
