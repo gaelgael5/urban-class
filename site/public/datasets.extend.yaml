@@ -4,6 +4,12 @@ diagram:
     - cle: domaines/ventes
       type: domaine
       nom: Ventes
+  legende:
+    - libelle: Relation (clé étrangère)
+    - libelle: Référence d'objet
+      style: { trait: tirets }
+    - libelle: Lien du diagramme
+      style: { couleur: accent, trait: pointilles, epaisseur: 1.5 }
 items:
   CLIENT:
     position: { x: 40, y: 40 }
@@ -21,3 +27,7 @@ items:
     position: { x: 360, y: 320 }
   PRODUIT:
     position: { x: 40, y: 320 }
+  r-ref:
+    style: { trait: tirets }
+  r-consulte:
+    style: { couleur: accent, trait: pointilles, epaisseur: 1.5 }

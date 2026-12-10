@@ -87,6 +87,9 @@ formats:
           - cle: <clé>
             type: <type>
             nom: <nom lisible>        # facultatif
+        legende:                      # facultatif : encadré en bas à gauche, sous le dessin (exports compris) ; une entrée sans libellé est ignorée
+          - libelle: <texte>
+            style: { couleur, trait, epaisseur }   # comme items.<id>.style ; absent = trait plein par défaut
       items:
         <id>:                         # id d'une boîte, d'une relation, d'une note ou d'un membre
           position: { x: <px>, y: <px> }   # boîte ou note : coin haut-gauche, en px à 100 %
@@ -98,6 +101,10 @@ formats:
             nom: <nom lisible>        # facultatif
           proprietes_exclues: [<nom>, …]   # boîte : membres ou attributs masqués au dessin (le document les garde ; vide ou absent = tout montrer)
           contenu: reference          # boîte : les membres (class) ou attributs (er) vivent dans l'objet pointé par reference — résolus au chargement par le délégué schemaResolver, jamais écrits dans le Mermaid
+          style:                      # relation : son trait au dessin, écrit par l'hôte ; le Mermaid n'en sait rien. Chaque champ l'emporte sur le trait par défaut du genre ; une valeur invalide est ignorée
+            couleur: <jeton>          # jeton du thème (text, muted, accent, surface, border, note-background, note-border ; aussi écrit --urban-class-<jeton> ou var(--urban-class-<jeton>)), qui suit le thème ; ou couleur CSS, sans var()
+            trait: plein | tirets | pointilles
+            epaisseur: <px>           # de 0.5 à 6 (défaut 1)
     positions:
       ecriture: une position est écrite quand l'utilisateur déplace une boîte, ou par autoLayout ; une boîte sans position est placée automatiquement à l'affichage, en mémoire, et sa position est écrite à la prochaine modification (même principe que les identifiants)
       stabilite: ajouter, retirer ou renommer une boîte ne déplace jamais une boîte qui a déjà une position
@@ -291,6 +298,7 @@ rendu:
   er: "boîte à en-tête et table type | nom | clés ; pattes de corbeau aux extrémités ; trait plein (identifiant) ou pointillé (non identifiant)"
   relations: "tracés orthogonaux qui ne traversent pas les boîtes ; plusieurs relations sur un même côté de boîte s'y attachent en des points distincts et, quand la place le permet, suivent des couloirs distincts (les flèches d'héritage ou de réalisation vers une même classe se rejoignent en un seul triangle) ; une relation seule sur ses côtés garde le tracé direct ; le libellé est posé au milieu du tracé, ou au plus près, sans recouvrir une boîte ni un autre libellé quand c'est possible ; relation réflexive : boucle à côté de sa boîte, son libellé à côté de la boucle, et le placement automatique laisse leur place avant la boîte voisine"
   reference: "pictogramme de lien en haut à gauche d'une boîte portant une reference d'annexe : la largeur de la boîte lui réserve sa place, le titre ne le recouvre jamais"
+  style: "items.<id de relation>.style colore, épaissit ou pointille le tracé et ses marqueurs (triangle, losange, flèche, pattes de corbeau), par-dessus le type de relation ; libellé et cardinalités gardent les couleurs du texte ; tirets et points s'allongent avec l'épaisseur. diagram.legende : une ligne par entrée, échantillon du trait puis libellé, rien n'y est sélectionnable. Lecture seule et exports (SVG, PNG, toSvg) dessinent le même style"
 
 # ---------------------------------------------------------------------------
 # Import / export

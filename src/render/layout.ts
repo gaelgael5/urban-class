@@ -21,6 +21,7 @@ import type {
 import { genericsToAngles } from '../model/generics.ts';
 import { maxLineWidth, type Measure } from './measure.ts';
 import { referenceOf } from './reference.ts';
+import { parseLegend, type RelationStyle } from './style.ts';
 
 export const FONT_SIZE = 13;
 export const NAME_FONT_SIZE = 14;
@@ -48,6 +49,14 @@ export const MARGIN = 16;
 export const ROUTE_CLEARANCE = 12;
 /** Taille des marqueurs UML (triangle, losange, flèche). */
 export const MARKER_SIZE = 12;
+/** Légende (annexe, diagram.legende) : écart au contenu au-dessus,
+ * marge intérieure, hauteur d'une ligne, longueur de l'échantillon de
+ * trait et écart entre l'échantillon et son libellé. */
+export const LEGEND_GAP = 24;
+export const LEGEND_PAD = 8;
+export const LEGEND_ROW_H = 18;
+export const LEGEND_SAMPLE_W = 28;
+export const LEGEND_SAMPLE_GAP = 8;
 
 export interface Rect {
   x: number;
@@ -124,10 +133,25 @@ export interface NoteEdgeLayout {
   points: Position[];
 }
 
+/** Une ligne de la légende : `y` est le milieu de la ligne. */
+export interface LegendRowLayout {
+  libelle: string;
+  style: RelationStyle;
+  y: number;
+}
+
+/** La légende, encadrée sous le contenu, en bas à gauche. */
+export interface LegendLayout {
+  rect: Rect;
+  rows: LegendRowLayout[];
+}
+
 export interface Layout {
   boxes: Map<string, BoxLayout>;
   edges: EdgeLayout[];
   noteEdges: NoteEdgeLayout[];
+  /** null : pas de légende dans l'annexe. */
+  legend: LegendLayout | null;
   width: number;
   height: number;
 }
@@ -634,15 +658,56 @@ export function layoutDiagram(
       height = Math.max(height, below);
     }
   }
+
+  // légende : sous tout le reste, elle ne recouvre rien
+  const legend = layoutLegend(model, measure, family,
+    height === 0 ? MARGIN : height + LEGEND_GAP);
+  if (legend !== null) {
+    width = Math.max(width, legend.rect.x + legend.rect.width);
+    height = legend.rect.y + legend.rect.height;
+  }
   return {
     layout: {
       boxes,
       edges,
       noteEdges,
+      legend,
       width: Math.ceil(width + MARGIN),
       height: Math.ceil(height + MARGIN)
     },
     computed
+  };
+}
+
+/** La légende de l'annexe, encadrée, son coin haut-gauche en
+ * (MARGIN, top) ; null s'il n'y en a pas. */
+function layoutLegend(
+  model: ClassModel,
+  measure: Measure,
+  family: string,
+  top: number
+): LegendLayout | null {
+  const entries = parseLegend(model.extend);
+  if (entries.length === 0) {
+    return null;
+  }
+  const font = fontOf(LABEL_FONT_SIZE, family);
+  const textWidth = Math.max(...entries.map((entry) =>
+    measure(entry.libelle, font)));
+  const rows = entries.map((entry, index) => ({
+    libelle: entry.libelle,
+    style: entry.style,
+    y: top + LEGEND_PAD + index * LEGEND_ROW_H + LEGEND_ROW_H / 2
+  }));
+  return {
+    rect: {
+      x: MARGIN,
+      y: top,
+      width: Math.ceil(LEGEND_PAD * 2 + LEGEND_SAMPLE_W + LEGEND_SAMPLE_GAP
+        + textWidth),
+      height: LEGEND_PAD * 2 + entries.length * LEGEND_ROW_H
+    },
+    rows
   };
 }
 
