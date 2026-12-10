@@ -4,7 +4,7 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
-## [Non publié]
+## [1.2.0] — 2026-12-10
 
 ### Ajouts
 
