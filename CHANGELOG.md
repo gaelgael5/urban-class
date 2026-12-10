@@ -4,6 +4,37 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Corrections
+
+- **Plusieurs relations partant d'une même boîte** (ticket a202bf58) :
+  elles sortaient par le même point et suivaient le même couloir, et
+  leurs libellés se recouvraient. Désormais :
+  - les extrémités qui tombent sur un même côté de boîte y sont
+    réparties, dans l'ordre où partent les tracés (ils ne se croisent
+    pas au départ) ;
+  - deux couloirs confondus sont écartés, dans l'ordre qui croise le
+    moins les autres tracés et sans traverser de boîte (un couloir où
+    se confondent plus de 12 segments garde ses tracés) ;
+  - chaque libellé est posé au milieu de son tracé quand la place est
+    libre, sinon au plus près, sans recouvrir un autre libellé, une
+    boîte ou une cardinalité ;
+  - une relation seule sur ses côtés garde son tracé, et les flèches
+    d'héritage vers une même classe gardent leur triangle commun.
+- **Relation d'une boîte vers elle-même** (ticket 87dfe851) : la
+  boucle et son libellé passaient sous la boîte voisine. Le placement
+  automatique laisse maintenant la place de la boucle et de son
+  libellé, posé à côté de la boucle. Si une boîte placée occupe déjà
+  le côté droit, la boucle passe à gauche ; une deuxième boucle sur
+  la même boîte va de l'autre côté.
+- **Titre long sur une boîte par référence** (ticket 84585092) : le
+  titre recouvrait l'icône de référence quand il était plus large que
+  les attributs. La largeur de la boîte réserve maintenant la place
+  de l'icône (la première ligne de l'en-tête : annotation ou titre).
+  Les boîtes sans référence ne changent pas de largeur.
+- Démo : exemple « Relations (auto) » qui montre les trois cas.
+
 ## [1.1.0] — 2026-12-07
 
 ### Ajouts

@@ -1,0 +1,7 @@
+version: 1
+items:
+  Categorie:
+    reference:
+      cle: datasets/categorie
+      type: dataset
+      nom: Catégorie
