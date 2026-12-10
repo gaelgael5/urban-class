@@ -289,6 +289,8 @@ rendu:
   identite: "angles de 3 à 4 px, bordure d'un pixel, pas d'ombre ; types, identifiants et clés en police à chasse fixe"
   class: "boîte à trois compartiments : annotation et nom, attributs, méthodes ; statique souligné, abstrait en italique ; marqueurs UML en bout de lien (triangle creux, losange plein ou creux, flèche, pointillés) ; cardinalités près des extrémités"
   er: "boîte à en-tête et table type | nom | clés ; pattes de corbeau aux extrémités ; trait plein (identifiant) ou pointillé (non identifiant)"
+  relations: "tracés orthogonaux qui ne traversent pas les boîtes ; plusieurs relations sur un même côté de boîte s'y attachent en des points distincts et, quand la place le permet, suivent des couloirs distincts (les flèches d'héritage ou de réalisation vers une même classe se rejoignent en un seul triangle) ; une relation seule sur ses côtés garde le tracé direct ; le libellé est posé au milieu du tracé, ou au plus près, sans recouvrir une boîte ni un autre libellé quand c'est possible ; relation réflexive : boucle à côté de sa boîte, son libellé à côté de la boucle, et le placement automatique laisse leur place avant la boîte voisine"
+  reference: "pictogramme de lien en haut à gauche d'une boîte portant une reference d'annexe : la largeur de la boîte lui réserve sa place, le titre ne le recouvre jamais"
 
 # ---------------------------------------------------------------------------
 # Import / export

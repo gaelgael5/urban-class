@@ -1,0 +1,578 @@
+/**
+ * Tracés et libellés des relations — trois défauts relevés pendant
+ * l'intégration d'Ossie-studio (1.0.2) :
+ *
+ * - a202bf58 : plusieurs relations partant d'une même boîte sortaient
+ *   par le même point, suivaient le même couloir, et leurs libellés
+ *   se recouvraient ;
+ * - 87dfe851 : la boucle d'une relation réflexive et son libellé
+ *   passaient sous la boîte voisine ;
+ * - 84585092 : sur une boîte par référence, un titre plus large que
+ *   les attributs recouvrait l'icône de référence.
+ *
+ * Mesures lues dans le shadow DOM, comme les tickets : cadres des
+ * boîtes, points des tracés, getBBox() des textes.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import '../../src/index.ts';
+
+const frames = () => new Promise((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(resolve));
+});
+
+/** Élément de `largeur` × `hauteur` px, zoom 1 ; attend le dessin et,
+ * avec un résolveur, l'événement urban-class-resolved. */
+async function monter(mermaid, {
+  extend = null,
+  resolver = null,
+  readonly = true,
+  largeur = 900,
+  hauteur = 600
+} = {}) {
+  const element = document.createElement('urban-class');
+  element.style.display = 'block';
+  element.style.width = `${ largeur }px`;
+  element.style.height = `${ hauteur }px`;
+  document.body.appendChild(element);
+  element.readonly = readonly;
+  if (resolver !== null) {
+    element.schemaResolver = resolver;
+  }
+  const resolu = new Promise((resolve) => {
+    element.addEventListener('urban-class-resolved', resolve,
+      { once: true });
+  });
+  element.setSource({ mermaid, extend });
+  element.zoom = 1;
+  await expect.poll(() => element.shadowRoot
+    .querySelector('[data-item-id]')).not.toBeNull();
+  if (resolver !== null) {
+    await resolu;
+  }
+  await frames();
+  return element;
+}
+
+const svgOf = (element) => element.shadowRoot.querySelector('svg');
+
+/** Les boîtes dessinées : id → cadre (attributs du rect). */
+function boites(element) {
+  const out = {};
+  for (const group of svgOf(element).querySelectorAll('[data-item-id]')) {
+    const id = group.getAttribute('data-item-id');
+    const rect = group.querySelector(':scope > rect');
+    if (rect !== null && !id.startsWith('r-') && !id.includes('#')) {
+      out[id] = {
+        x: Number(rect.getAttribute('x')),
+        y: Number(rect.getAttribute('y')),
+        width: Number(rect.getAttribute('width')),
+        height: Number(rect.getAttribute('height'))
+      };
+    }
+  }
+  return out;
+}
+
+/** Les relations dessinées : id, de, vers, points du tracé (la
+ * dernière polyline du groupe ; la flèche d'association en est une
+ * autre), cadre du libellé. */
+function relations(element) {
+  const model = element.getModel();
+  return model.relations.map((relation) => {
+    const group = svgOf(element)
+      .querySelector(`[data-item-id="${ relation.id }"]`);
+    const lines = group.querySelectorAll(':scope > polyline');
+    const points = lines[lines.length - 1].getAttribute('points')
+      .split(' ').map((pair) => pair.split(',').map(Number))
+      .map(([ x, y ]) => ({ x, y }));
+    const text = [ ...group.querySelectorAll(':scope > text') ]
+      .find((node) => relation.label !== ''
+        && node.textContent === relation.label);
+    return {
+      id: relation.id,
+      from: relation.from,
+      to: relation.to,
+      label: relation.label,
+      points,
+      polyline: lines[lines.length - 1].getAttribute('points'),
+      text: text ?? null,
+      cadre: text === undefined ? null : text.getBBox()
+    };
+  });
+}
+
+const recouvre = (a, b, marge = 0) =>
+  a.x < b.x + b.width - marge && b.x < a.x + a.width - marge
+  && a.y < b.y + b.height - marge && b.y < a.y + a.height - marge;
+
+/** Paires de libellés qui se recouvrent (vide attendu). */
+function libellesRecouverts(element) {
+  const avec = relations(element).filter((r) => r.cadre !== null);
+  const paires = [];
+  for (let i = 0; i < avec.length; i++) {
+    for (let j = i + 1; j < avec.length; j++) {
+      if (recouvre(avec[i].cadre, avec[j].cadre)) {
+        paires.push(`${ avec[i].label } / ${ avec[j].label }`);
+      }
+    }
+  }
+  return paires;
+}
+
+/** Libellés recouverts par une boîte (dessinée par-dessus), y compris
+ * leurs extrémités, ou qui sortent du dessin (vide attendu). */
+function libellesCaches(element) {
+  const cadres = boites(element);
+  const vue = svgOf(element).viewBox.baseVal;
+  const caches = [];
+  for (const relation of relations(element)) {
+    if (relation.cadre === null) {
+      continue;
+    }
+    for (const [ id, cadre ] of Object.entries(cadres)) {
+      if (recouvre(relation.cadre, cadre)) {
+        caches.push(`${ relation.label } sous ${ id }`);
+      }
+    }
+    const { x, y, width, height } = relation.cadre;
+    if (x < 0 || y < 0 || x + width > vue.width
+      || y + height > vue.height) {
+      caches.push(`${ relation.label } hors du dessin`);
+    }
+  }
+  return caches;
+}
+
+/** Segments communs à deux relations distinctes (vide attendu). */
+function segmentsCommuns(element) {
+  const segments = relations(element).flatMap((relation) =>
+    relation.points.slice(1).map((b, i) => {
+      const a = relation.points[i];
+      const horizontal = a.y === b.y;
+      return {
+        id: relation.label || relation.id,
+        horizontal,
+        coord: horizontal ? a.y : a.x,
+        lo: horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y),
+        hi: horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y)
+      };
+    }));
+  const communs = [];
+  for (let i = 0; i < segments.length; i++) {
+    for (let j = i + 1; j < segments.length; j++) {
+      const [ s, t ] = [ segments[i], segments[j] ];
+      if (s.id !== t.id && s.horizontal === t.horizontal
+        && Math.abs(s.coord - t.coord) < 4
+        && Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo) > 2) {
+        communs.push(`${ s.id } / ${ t.id }`);
+      }
+    }
+  }
+  return communs;
+}
+
+/** Résolveur immédiat sur une table cle → schéma. */
+const resolveur = (schemas) =>
+  (reference) => Promise.resolve(schemas[reference.cle]);
+
+/** Annexe : chaque boîte par référence, sur la clé `essai/<id>`. */
+const parReference = (ids, extra = {}) => ({
+  version: 1,
+  items: Object.fromEntries(ids.map((id) => [ id, {
+    contenu: 'reference',
+    reference: { cle: `essai/${ id }`, type: 'dataset', nom: id },
+    ...extra[id] ?? {}
+  } ]))
+});
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  document.body.style.margin = '0';
+});
+
+// ---------------------------------------------------------------------
+// a202bf58 — plusieurs relations partant d'une même boîte
+// ---------------------------------------------------------------------
+
+const ORIGINE = `classDiagram
+  class Origine {
+    +int id
+    +string code
+    +Cible1 premier
+    +Cible3[] lignes
+  }
+  class Cible1 {
+    +int id
+  }
+  class Cible2
+  class Cible3 {
+    +int quantite
+  }
+  class Base {
+    +string uid
+  }
+  Origine --> "1" Cible1 : premier
+  Origine --> "0..1" Cible2 : second
+  Origine --> "*" Cible3 : lignes
+  Base <|-- Cible3
+`;
+
+const ORIGINE_REFERENCE = `classDiagram
+  class Origine
+  class Cible1
+  class Cible2
+  class Cible3
+  class Base
+  Origine --> "1" Cible1 : premier
+  Origine --> "0..1" Cible2 : second
+  Origine --> "*" Cible3 : lignes
+  Base <|-- Cible3
+`;
+
+const objet = (title, properties) => ({ title, type: 'object', properties });
+const SCHEMAS_ORIGINE = {
+  'essai/Origine': objet('Origine', {
+    id: { type: 'integer' },
+    code: { type: 'string' },
+    premier: { type: 'string' },
+    lignes: { type: 'array' }
+  }),
+  'essai/Cible1': objet('Cible1', { id: { type: 'integer' } }),
+  'essai/Cible2': objet('Cible2', {}),
+  'essai/Cible3': objet('Cible3', { quantite: { type: 'integer' } }),
+  'essai/Base': objet('Base', { uid: { type: 'string' } })
+};
+
+/** Les critères du ticket sur le dessin courant. */
+function attendreLisible(element) {
+  expect(libellesRecouverts(element)).toEqual([]);
+  expect(segmentsCommuns(element)).toEqual([]);
+  expect(libellesCaches(element)).toEqual([]);
+}
+
+describe('plusieurs relations partant d\'une même boîte (a202bf58)', () => {
+  it('reproduction du ticket : tracés distincts, libellés lisibles',
+    async () => {
+      const element = await monter(ORIGINE);
+      attendreLisible(element);
+      // chaque relation quitte Origine par son propre point
+      const departs = relations(element)
+        .filter((r) => r.from === 'Origine')
+        .map((r) => `${ r.points[0].x },${ r.points[0].y }`);
+      expect(new Set(departs).size).toBe(3);
+      // la flèche d'héritage ne part plus du point où arrive « lignes »
+      const [ lignes ] = relations(element).filter((r) => r.label === 'lignes');
+      const [ heritage ] = relations(element)
+        .filter((r) => r.from === 'Cible3');
+      expect(heritage.points[0]).not.toEqual(
+        lignes.points[lignes.points.length - 1]);
+    });
+
+  it('même résultat avec des boîtes par référence', async () => {
+    const element = await monter(ORIGINE_REFERENCE, {
+      extend: parReference(Object.keys(SCHEMAS_ORIGINE)
+        .map((cle) => cle.slice('essai/'.length))),
+      resolver: resolveur(SCHEMAS_ORIGINE)
+    });
+    await expect.poll(() => svgOf(element)
+      .querySelectorAll('[data-item-id^="Origine#"]').length).toBe(4);
+    await frames();
+    attendreLisible(element);
+  });
+
+  it('même résultat après autoLayout()', async () => {
+    const element = await monter(ORIGINE, { readonly: false });
+    element.autoLayout();
+    await frames();
+    expect(Object.keys(element.getSource().extend.items)).toContain('Origine');
+    attendreLisible(element);
+  });
+
+  it('une boîte d\'où ne part qu\'une relation garde son tracé',
+    async () => {
+      const simple = await monter('classDiagram\n  class A {\n    +int id\n'
+        + '  }\n  class B\n  A --> "1" B : lien\n');
+      const [ lien ] = relations(simple);
+      expect(lien.polyline).toBe('71,80 71,104 225,104 225,50');
+      expect([ lien.text.getAttribute('x'), lien.text.getAttribute('y'),
+        lien.text.getAttribute('text-anchor') ])
+        .toEqual([ '163', '100', 'middle' ]);
+
+      document.body.innerHTML = '';
+      const er = await monter('erDiagram\n  CLIENT {\n    int id PK\n  }\n'
+        + '  COMMANDE {\n    int id PK\n  }\n  CLIENT ||--o{ COMMANDE : passe\n');
+      const [ passe ] = relations(er);
+      expect(passe.polyline).toBe('71,74 71,130');
+      expect([ passe.text.getAttribute('x'), passe.text.getAttribute('y') ])
+        .toEqual([ '71', '98' ]);
+    });
+
+  it('les flèches d\'héritage vers une même classe gardent leur triangle'
+    + ' commun', async () => {
+    const element = await monter('classDiagram\n  class Animal\n'
+      + '  class Chien\n  class Chat\n  Animal <|-- Chien\n'
+      + '  Animal <|-- Chat\n');
+    expect(relations(element).map((r) => r.polyline)).toEqual([
+      '71,106 71,78 148,78 148,62',
+      '225,106 225,78 148,78 148,62'
+    ]);
+  });
+
+  it('les boîtes sans boucle gardent leur placement', async () => {
+    const element = await monter(ORIGINE);
+    expect(boites(element)).toEqual({
+      Origine: { x: 16, y: 16, width: 161, height: 118 },
+      Cible1: { x: 221, y: 16, width: 110, height: 64 },
+      Cible2: { x: 375, y: 16, width: 110, height: 34 },
+      Cible3: { x: 264, y: 190, width: 138, height: 64 },
+      Base: { x: 529, y: 16, width: 122, height: 64 }
+    });
+  });
+
+  it('deux relations entre les deux mêmes boîtes restent distinctes',
+    async () => {
+      const element = await monter('erDiagram\n  CLIENT {\n    int id PK\n'
+        + '  }\n  ADRESSE {\n    int id PK\n  }\n'
+        + '  CLIENT ||--o{ ADRESSE : livre_a\n'
+        + '  CLIENT ||--o{ ADRESSE : facture_a\n');
+      attendreLisible(element);
+    });
+});
+
+// ---------------------------------------------------------------------
+// 87dfe851 — relation d'une boîte vers elle-même
+// ---------------------------------------------------------------------
+
+const BOUCLE_ER = `erDiagram
+  Noeud {
+    int id PK
+    int parent
+    string code
+  }
+  Voisin {
+    int id PK
+  }
+  Autre {
+    int id PK
+    int noeud_id FK
+  }
+  Noeud }o..|| Noeud : "parent_de"
+  Autre }o--|| Noeud : "rattache"
+`;
+
+const BOUCLE_CLASSE = `classDiagram
+  class Noeud {
+    +int id
+    +Noeud parent
+  }
+  class Voisin {
+    +int id
+  }
+  Noeud --> "0..1" Noeud : parent
+`;
+
+/** Les critères du ticket : la boucle et son libellé ne passent sous
+ * aucune autre boîte, le libellé se lit en entier. */
+function boucleLisible(element, libelle) {
+  const [ boucle ] = relations(element).filter((r) => r.label === libelle);
+  expect(boucle.from).toBe(boucle.to);
+  expect(libellesCaches(element)).toEqual([]);
+  expect(libellesRecouverts(element)).toEqual([]);
+  for (const [ id, cadre ] of Object.entries(boites(element))) {
+    if (id === boucle.from) {
+      continue;
+    }
+    // le tracé de la boucle reste hors des autres boîtes
+    for (const point of boucle.points) {
+      expect(point.x > cadre.x && point.x < cadre.x + cadre.width
+        && point.y > cadre.y && point.y < cadre.y + cadre.height,
+      `${ libelle } dans ${ id }`).toBe(false);
+    }
+  }
+  return boucle;
+}
+
+describe('relation d\'une boîte vers elle-même (87dfe851)', () => {
+  it('reproduction du ticket, entité-relation', async () => {
+    const element = await monter(BOUCLE_ER, { hauteur: 500 });
+    boucleLisible(element, 'parent_de');
+  });
+
+  it('reproduction du ticket, classes', async () => {
+    const element = await monter(BOUCLE_CLASSE, { hauteur: 500 });
+    boucleLisible(element, 'parent');
+  });
+
+  it('même résultat avec des boîtes par référence', async () => {
+    const element = await monter(
+      'erDiagram\n  Noeud\n  Voisin\n  Autre\n'
+        + '  Noeud }o..|| Noeud : "parent_de"\n'
+        + '  Autre }o--|| Noeud : "rattache"\n', {
+        extend: parReference([ 'Noeud', 'Voisin', 'Autre' ]),
+        resolver: resolveur({
+          'essai/Noeud': objet('Noeud', {
+            id: { type: 'integer', 'x-keys': [ 'PK' ] },
+            parent: { type: 'integer' },
+            code: { type: 'string' }
+          }),
+          'essai/Voisin': objet('Voisin', {
+            id: { type: 'integer', 'x-keys': [ 'PK' ] }
+          }),
+          'essai/Autre': objet('Autre', {
+            id: { type: 'integer', 'x-keys': [ 'PK' ] },
+            noeud_id: { type: 'integer', 'x-keys': [ 'FK' ] }
+          })
+        })
+      });
+    await expect.poll(() => svgOf(element)
+      .querySelectorAll('[data-item-id^="Noeud#"]').length).toBe(3);
+    await frames();
+    boucleLisible(element, 'parent_de');
+  });
+
+  it('même résultat après autoLayout()', async () => {
+    for (const [ texte, libelle ] of [
+      [ BOUCLE_ER, 'parent_de' ], [ BOUCLE_CLASSE, 'parent' ]
+    ]) {
+      document.body.innerHTML = '';
+      const element = await monter(texte, { readonly: false });
+      element.autoLayout();
+      await frames();
+      boucleLisible(element, libelle);
+    }
+  });
+
+  it('une boîte voisine placée tout contre (annexe) : la boucle passe'
+    + ' de l\'autre côté', async () => {
+    const element = await monter(BOUCLE_CLASSE, {
+      extend: { version: 1, items: {
+        Noeud: { position: { x: 200, y: 40 } },
+        Voisin: { position: { x: 382, y: 40 } }
+      } }
+    });
+    const boucle = boucleLisible(element, 'parent');
+    expect(boucle.points[1].x).toBeLessThan(200);
+  });
+
+  it('deux boucles sur une même boîte : deux libellés lisibles',
+    async () => {
+      const element = await monter('classDiagram\n  class Noeud {\n'
+        + '    +int id\n  }\n  class Voisin\n  class Autre\n'
+        + '  Noeud --> Noeud : parent\n  Noeud --> Noeud : suivant\n'
+        + '  Autre --> Voisin : lien\n');
+      boucleLisible(element, 'parent');
+      boucleLisible(element, 'suivant');
+    });
+});
+
+// ---------------------------------------------------------------------
+// 84585092 — titre long et icône de référence
+// ---------------------------------------------------------------------
+
+const SCHEMAS_TITRES = {
+  'essai/Court': objet('Court', {
+    identifiant_tres_long_de_colonne: { type: 'integer', 'x-keys': [ 'PK' ] }
+  }),
+  'essai/Long': objet('Un titre de boîte bien plus long que ses attributs',
+    { id: { type: 'integer', 'x-keys': [ 'PK' ] } })
+};
+
+/** Le titre (premier texte de la boîte) et l'icône de référence. */
+function titreEtIcone(element, id) {
+  const group = svgOf(element).querySelector(`[data-item-id="${ id }"]`);
+  const titre = [ ...group.querySelectorAll(':scope > text') ]
+    .find((node) => node.getAttribute('font-weight') === '700');
+  const icone = svgOf(element)
+    .querySelector(`.uc-reference[data-reference-for="${ id }"]`);
+  return {
+    boite: boites(element)[id],
+    titre: titre.getBBox(),
+    texte: titre.textContent,
+    icone: icone.getBBox()
+  };
+}
+
+/** Le critère 1 : le titre ne recouvre pas l'icône et tient entier
+ * dans sa boîte. */
+function titreLisible(element, id, texte) {
+  const { boite, titre, texte: lu, icone } = titreEtIcone(element, id);
+  expect(lu).toBe(texte);
+  expect(recouvre(titre, icone), `${ id } : titre sur l'icône`).toBe(false);
+  expect(titre.x).toBeGreaterThanOrEqual(boite.x);
+  expect(titre.x + titre.width).toBeLessThanOrEqual(boite.x + boite.width);
+}
+
+describe('titre long et icône de référence (84585092)', () => {
+  const montage = (options = {}) => monter('erDiagram\n  Court\n  Long\n', {
+    extend: parReference([ 'Court', 'Long' ]),
+    resolver: resolveur(SCHEMAS_TITRES),
+    ...options
+  });
+
+  it('reproduction du ticket : le titre de « Long » laisse l\'icône'
+    + ' visible', async () => {
+    const element = await montage();
+    titreLisible(element, 'Long', SCHEMAS_TITRES['essai/Long'].title);
+    titreLisible(element, 'Court', 'Court');
+  });
+
+  it('« Court » garde sa largeur, une boîte sans référence n\'est pas'
+    + ' élargie', async () => {
+    const element = await montage();
+    const temoin = await monter('erDiagram\n  Court {\n'
+      + '    int identifiant_tres_long_de_colonne PK\n  }\n'
+      + '  Long["Un titre de boîte bien plus long que ses attributs"] {\n'
+      + '    int id PK\n  }\n');
+    expect(boites(element).Court.width).toBe(boites(temoin).Court.width);
+    // sans référence, le titre garde sa marge ordinaire (10 px)
+    const long = boites(temoin).Long;
+    const titre = svgOf(temoin).querySelector('[data-item-id="Long"] > text')
+      .getBBox();
+    expect(long.width - titre.width).toBeLessThanOrEqual(2 * 10 + 2);
+    expect(boites(element).Long.width).toBeGreaterThan(long.width);
+  });
+
+  it('même résultat après autoLayout() et après un rechargement',
+    async () => {
+      const element = await montage({ readonly: false });
+      element.autoLayout();
+      await frames();
+      titreLisible(element, 'Long', SCHEMAS_TITRES['essai/Long'].title);
+
+      const plusLong = 'Un titre encore bien plus long que le précédent,'
+        + ' pour voir';
+      const resolu = new Promise((resolve) => {
+        element.addEventListener('urban-class-resolved', resolve,
+          { once: true });
+      });
+      element.schemaResolver = resolveur({
+        ...SCHEMAS_TITRES,
+        'essai/Long': { ...SCHEMAS_TITRES['essai/Long'], title: plusLong }
+      });
+      element.setSource(element.getSource());
+      await resolu;
+      await frames();
+      titreLisible(element, 'Long', plusLong);
+    });
+
+  it('genre class, avec ou sans annotation', async () => {
+    const titre = 'Un titre de classe bien plus long que ses attributs';
+    const element = await monter('classDiagram\n  class Long\n'
+      + '  class Note\n  <<une_annotation_bien_plus_longue>> Note\n', {
+      extend: parReference([ 'Long', 'Note' ]),
+      resolver: resolveur({
+        'essai/Long': objet(titre, { id: { type: 'integer' } }),
+        'essai/Note': objet('Note', { id: { type: 'integer' } })
+      })
+    });
+    titreLisible(element, 'Long', titre);
+    // l'annotation, première ligne de l'en-tête, laisse l'icône visible
+    const { icone } = titreEtIcone(element, 'Note');
+    const annotation = svgOf(element)
+      .querySelector('[data-item-id="Note"] > text');
+    expect(annotation.textContent).toBe('«une_annotation_bien_plus_longue»');
+    expect(recouvre(annotation.getBBox(), icone)).toBe(false);
+  });
+});

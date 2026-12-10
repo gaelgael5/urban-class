@@ -15,10 +15,11 @@ import type {
   BoxLayout, Direction, EdgeLayout, Layout
 } from './layout.ts';
 import {
-  FONT_SIZE, LINE_H, MARKER_SIZE, NAME_FONT_SIZE, PAD_X, PAD_Y,
-  SMALL_FONT_SIZE
+  cardinalityPoint, FONT_SIZE, LABEL_FONT_SIZE, LINE_H, MARKER_SIZE,
+  NAME_FONT_SIZE, PAD_X, PAD_Y, SMALL_FONT_SIZE
 } from './layout.ts';
 import type { Palette } from './palette.ts';
+import { referenceOf } from './reference.ts';
 
 function escapeXml(text: string): string {
   return text
@@ -37,25 +38,6 @@ interface Pen {
   hints: ReadonlyMap<string, string>;
   /** Zones de clic invisibles (dessin vivant seulement). */
   hitAreas: boolean;
-}
-
-/** L'info-bulle du marqueur de lien d'un élément portant une
- * `reference` d'annexe ({ cle, type, nom } — contrat,
- * annexe.familles), ou undefined sans référence. */
-function referenceOf(
-  item: { extend: Record<string, unknown> }
-): string | undefined {
-  const reference = item.extend['reference'] as
-    { cle?: unknown; type?: unknown; nom?: unknown } | null | undefined;
-  if (reference === null || typeof reference !== 'object'
-    || typeof reference.cle !== 'string' || reference.cle.trim() === '') {
-    return undefined;
-  }
-  const name = typeof reference.nom === 'string'
-    && reference.nom.trim() !== ''
-    ? reference.nom.trim() : reference.cle.trim();
-  return typeof reference.type === 'string' && reference.type.trim() !== ''
-    ? `${ name } (${ reference.type.trim() })` : name;
 }
 
 /** Le pictogramme de lien (pastille à deux maillons, comme
@@ -450,18 +432,24 @@ function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
     + ` stroke="${ palette.text }" stroke-width="1"${
       dashOf(relation) }/>`);
 
-  // libellé au milieu du tracé
-  if (relation.label !== '') {
-    const middle = middleOf(points);
-    parts.push(`<text x="${ middle.x }" y="${ middle.y - 4 }"`
-      + ` text-anchor="middle" font-size="${ SMALL_FONT_SIZE + 1 }"`
+  // libellé à la place que lui a trouvée la mise en page
+  const label = relation.label !== '' ? edge.label : null;
+  if (label !== null) {
+    parts.push(`<text x="${ label.x }" y="${ label.y }"`
+      + ` text-anchor="${ label.anchor }" font-size="${ LABEL_FONT_SIZE }"`
       + ` fill="${ palette.text }" paint-order="stroke"`
       + ` stroke="${ palette.surface }" stroke-width="3">${
         escapeXml(relation.label) }</text>`);
   }
   if (pen.hints.has(edge.id)) {
-    const middle = middleOf(points);
-    referenceMark(pen, edge.id, middle.x, middle.y + 11);
+    // sous le libellé, ou au milieu du tracé sans libellé
+    if (label !== null) {
+      referenceMark(pen, edge.id,
+        label.rect.x + label.rect.width / 2, label.y + 15);
+    } else {
+      const middle = middleOf(points);
+      referenceMark(pen, edge.id, middle.x, middle.y + 11);
+    }
   }
 
   // cardinalités du genre class, près des extrémités
@@ -471,10 +459,7 @@ function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
       if (text === null || text === '') {
         return;
       }
-      const v = vectorOf(dir);
-      const p = perpendicularOf(dir);
-      const x = at.x + v.x * 14 + p.x * 10;
-      const y = at.y + v.y * 14 + p.y * 10;
+      const { x, y } = cardinalityPoint(at, dir);
       parts.push(`<text x="${ x }" y="${ y + 4 }" text-anchor="middle"`
         + ` font-size="${ SMALL_FONT_SIZE }" fill="${ palette.muted }"`
         + ` paint-order="stroke" stroke="${ palette.surface }"`

@@ -536,6 +536,8 @@ const PAGE = `
           <button data-exemple="classes" class="actif">Classes (commande)</button>
           <button data-exemple="datasets">Datasets (ER)</button>
           <button data-exemple="heritage">Héritage (auto)</button>
+          <button data-exemple="relations"
+            title="Plusieurs relations d'une même classe, une relation réflexive, un titre long à côté de l'icône de référence">Relations (auto)</button>
           <button data-exemple="constructions">Constructions</button>
           <label class="bouton">Fichier local…
             <input id="fichier-local" type="file" accept=".mmd,.txt,.puml,.plantuml" hidden>

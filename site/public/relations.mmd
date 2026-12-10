@@ -1,0 +1,25 @@
+classDiagram
+  class Commande {
+    +string id
+    +Client client
+    +Adresse livraison
+    +Ligne[] lignes
+  }
+  class Client {
+    +string nom
+  }
+  class Adresse
+  class Ligne {
+    +int quantite
+  }
+  class Element {
+    +string uid
+  }
+  class Categorie["Catégorie (domaine Catalogue)"] {
+    +string nom
+  }
+  Commande --> "1" Client : client
+  Commande --> "0..1" Adresse : livraison
+  Commande --> "*" Ligne : lignes
+  Element <|-- Ligne
+  Categorie --> "0..1" Categorie : parent
