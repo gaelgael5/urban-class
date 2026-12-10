@@ -4,6 +4,34 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Ajouts
+
+- **Style d'une relation porté par l'annexe** (ticket 5d462997,
+  demandé pour Ossie-studio) : `items.<id de relation>.style` donne à
+  une relation sa couleur, son trait et son épaisseur, pour
+  distinguer plusieurs natures de liens dans un même diagramme. Le
+  texte Mermaid ne change pas.
+  - `couleur` : un jeton du thème (`accent`, `muted`, `text`…, aussi
+    écrit `--urban-class-accent` ou `var(--urban-class-accent)`),
+    qui suit le thème, sombre compris ; ou une couleur CSS
+    (`#c0392b`, `rebeccapurple`, `hsl(…)`), sans `var()`.
+  - `trait` : `plein`, `tirets` ou `pointilles` ; `epaisseur` : de
+    0,5 à 6 px.
+  - Le style l'emporte sur le trait par défaut du genre et s'applique
+    aussi aux marqueurs (triangle, losange, flèche, pattes de
+    corbeau). Libellé et cardinalités gardent la couleur du texte.
+  - Une valeur invalide est ignorée : le trait par défaut reste.
+  - Lecture seule et exports (SVG, PNG, `toSvg`) dessinent le même
+    style.
+- **Légende** (facultative) : `diagram.legende`, une liste
+  `{ libelle, style }`, s'affiche dans un encadré en bas à gauche,
+  sous le diagramme, avec un échantillon de chaque trait. Elle est
+  aussi dans les exports.
+- Démo : l'exemple « Datasets (ER) » montre trois natures de liens et
+  leur légende.
+
 ## [1.1.1] — 2026-12-10
 
 ### Corrections

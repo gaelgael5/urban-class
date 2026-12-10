@@ -12,14 +12,16 @@
 
 import type { ClassModel, Position, Relation } from '../contract/types.ts';
 import type {
-  BoxLayout, Direction, EdgeLayout, Layout
+  BoxLayout, Direction, EdgeLayout, Layout, LegendLayout
 } from './layout.ts';
 import {
-  cardinalityPoint, FONT_SIZE, LABEL_FONT_SIZE, LINE_H, MARKER_SIZE,
+  cardinalityPoint, FONT_SIZE, LABEL_FONT_SIZE, LEGEND_PAD,
+  LEGEND_SAMPLE_GAP, LEGEND_SAMPLE_W, LINE_H, MARKER_SIZE,
   NAME_FONT_SIZE, PAD_X, PAD_Y, SMALL_FONT_SIZE
 } from './layout.ts';
 import type { Palette } from './palette.ts';
 import { referenceOf } from './reference.ts';
+import { parseRelationStyle, strokeOf } from './style.ts';
 
 function escapeXml(text: string): string {
   return text
@@ -38,6 +40,8 @@ interface Pen {
   hints: ReadonlyMap<string, string>;
   /** Zones de clic invisibles (dessin vivant seulement). */
   hitAreas: boolean;
+  /** Épaisseur des marqueurs de la relation en cours (style). */
+  strokeWidth: number;
 }
 
 /** Le pictogramme de lien (pastille à deux maillons, comme
@@ -285,7 +289,7 @@ function hollowTriangle(pen: Pen, at: Position, outward: Direction): Position {
   pen.parts.push(`<polygon points="${
     polyline([ at, corner1, corner2 ]) }"`
     + ` fill="${ pen.palette.surface }"`
-    + ` stroke="${ pen.palette.text }" stroke-width="1"/>`);
+    + ` stroke="${ pen.palette.text }" stroke-width="${ pen.strokeWidth }"/>`);
   return base;
 }
 
@@ -303,7 +307,7 @@ function diamond(
   pen.parts.push(`<polygon points="${
     polyline([ at, side1, tip, side2 ]) }"`
     + ` fill="${ filled ? pen.palette.text : pen.palette.surface }"`
-    + ` stroke="${ pen.palette.text }" stroke-width="1"/>`);
+    + ` stroke="${ pen.palette.text }" stroke-width="${ pen.strokeWidth }"/>`);
   return tip;
 }
 
@@ -321,7 +325,7 @@ function openArrow(pen: Pen, at: Position, outward: Direction): Position {
   };
   pen.parts.push(`<polyline points="${
     polyline([ wing1, at, wing2 ]) }" fill="none"`
-    + ` stroke="${ pen.palette.text }" stroke-width="1"/>`);
+    + ` stroke="${ pen.palette.text }" stroke-width="${ pen.strokeWidth }"/>`);
   return at;
 }
 
@@ -338,7 +342,8 @@ function crowFoot(
 ): void {
   const v = vectorOf(outward);
   const p = perpendicularOf(outward);
-  const stroke = `stroke="${ pen.palette.text }" stroke-width="1"`;
+  const stroke = `stroke="${ pen.palette.text }"`
+    + ` stroke-width="${ pen.strokeWidth }"`;
   const bar = (distance: number) => {
     const center = {
       x: at.x + v.x * distance, y: at.y + v.y * distance
@@ -386,22 +391,37 @@ function crowFoot(
 // Relations
 // ---------------------------------------------------------------------
 
-function dashOf(relation: Relation): string {
+/** true si le genre trace la relation en tirets (er non
+ * identifiante ; dépendance, réalisation, lien pointillé en class). */
+function dashedOf(relation: Relation): boolean {
   if (relation.kind !== 'relation') {
-    return '';
+    return false;
   }
   if (relation.identifying === false) {
-    return ' stroke-dasharray="5 4"';
+    return true;
   }
-  const dashed = relation.type_class === 'dependency'
+  return relation.type_class === 'dependency'
     || relation.type_class === 'realization'
     || relation.type_class === 'link-dashed';
-  return dashed ? ' stroke-dasharray="5 4"' : '';
 }
 
-function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
-  const { palette, parts } = pen;
+function renderEdge(
+  basePen: Pen,
+  edge: EdgeLayout,
+  genre: 'class' | 'er'
+): void {
   const { relation } = edge;
+  // le style d'annexe colore et épaissit le tracé et ses marqueurs ;
+  // libellé et cardinalités gardent les couleurs du texte
+  const stroke = strokeOf(parseRelationStyle(relation.extend['style']),
+    basePen.palette, dashedOf(relation));
+  const pen: Pen = {
+    ...basePen,
+    palette: { ...basePen.palette, text: stroke.colour },
+    strokeWidth: stroke.width
+  };
+  const { parts } = pen;
+  const palette = basePen.palette;
   const points = edge.points.map((point) => ({ ...point }));
   const start = points[0];
   const end = points[points.length - 1];
@@ -429,8 +449,8 @@ function renderEdge(pen: Pen, edge: EdgeLayout, genre: 'class' | 'er'): void {
     }
   }
   parts.push(`<polyline points="${ polyline(points) }" fill="none"`
-    + ` stroke="${ palette.text }" stroke-width="1"${
-      dashOf(relation) }/>`);
+    + ` stroke="${ escapeXml(stroke.colour) }"`
+    + ` stroke-width="${ stroke.width }"${ stroke.dash }/>`);
 
   // libellé à la place que lui a trouvée la mise en page
   const label = relation.label !== '' ? edge.label : null;
@@ -524,6 +544,29 @@ export interface LiveOptions {
  * `unknownCount` : nombre de lignes non interprétées, signalées par
  * un repère discret.
  */
+/** La légende : un échantillon du trait, puis son libellé. Rien
+ * n'y est sélectionnable. */
+function renderLegend(pen: Pen, legend: LegendLayout): void {
+  const { palette, parts } = pen;
+  const { x, y, width, height } = legend.rect;
+  parts.push(`<g class="uc-legend" data-legend="">`);
+  parts.push(`<rect x="${ x }" y="${ y }" width="${ width }"`
+    + ` height="${ height }" rx="3" fill="${ palette.surface }"`
+    + ` stroke="${ palette.border }" stroke-width="1"/>`);
+  const x1 = x + LEGEND_PAD;
+  const x2 = x1 + LEGEND_SAMPLE_W;
+  for (const row of legend.rows) {
+    const stroke = strokeOf(row.style, palette, false);
+    parts.push(`<line x1="${ x1 }" y1="${ row.y }" x2="${ x2 }"`
+      + ` y2="${ row.y }" stroke="${ escapeXml(stroke.colour) }"`
+      + ` stroke-width="${ stroke.width }"${ stroke.dash }/>`);
+    parts.push(`<text x="${ x2 + LEGEND_SAMPLE_GAP }" y="${ row.y + 4 }"`
+      + ` font-size="${ LABEL_FONT_SIZE }" fill="${ palette.text }">`
+      + `${ escapeXml(row.libelle) }</text>`);
+  }
+  parts.push('</g>');
+}
+
 export function renderDiagram(
   model: ClassModel,
   layout: Layout,
@@ -560,7 +603,9 @@ export function renderDiagram(
     .filter((box) => box.extend.contenu === 'reference')
     .map((box) => box.id));
 
-  const pen: Pen = { palette, parts: [], selected, hints, hitAreas };
+  const pen: Pen = {
+    palette, parts: [], selected, hints, hitAreas, strokeWidth: 1
+  };
   pen.parts.push(`<g font-family="${ escapeXml(palette.fontFamily) }">`);
 
   for (const noteEdge of layout.noteEdges) {
@@ -595,6 +640,9 @@ export function renderDiagram(
       }
       pen.parts.push('</g>');
     }
+  }
+  if (layout.legend !== null) {
+    renderLegend(pen, layout.legend);
   }
   if (unknownCount > 0) {
     pen.parts.push(`<text x="4" y="${ layout.height - 4 }"`

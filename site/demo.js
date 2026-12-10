@@ -534,7 +534,8 @@ const PAGE = `
         <div class="actions">
           <span class="sep">Exemples :</span>
           <button data-exemple="classes" class="actif">Classes (commande)</button>
-          <button data-exemple="datasets">Datasets (ER)</button>
+          <button data-exemple="datasets"
+            title="Style des relations porté par l'annexe (items.<id>.style : couleur, trait, épaisseur) et légende (diagram.legende)">Datasets (ER)</button>
           <button data-exemple="heritage">Héritage (auto)</button>
           <button data-exemple="relations"
             title="Plusieurs relations d'une même classe, une relation réflexive, un titre long à côté de l'icône de référence">Relations (auto)</button>
