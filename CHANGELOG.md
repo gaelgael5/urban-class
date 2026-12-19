@@ -4,6 +4,39 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [1.1.2] — 2026-12-19
+
+Correctif de sécurité : une ligne piégée ne bloque plus la lecture.
+Aucun changement de contrat.
+
+### Corrections
+
+- **Lecture en temps linéaire** : les lignes de déclaration de
+  classe, d'annotation, de membre, de relation, d'entité et
+  d'attribut se lisent en un seul passage, côté navigateur
+  (`parseDiagram`, `parseAttributeText`) comme côté Python
+  (`urban_class.parse`). Jusqu'ici, certaines longues lignes
+  bloquaient la lecture plusieurs minutes, ou sans fin :
+  - une suite de blancs (`<<` suivi de quelques milliers de blancs,
+    `class A` puis des blancs puis `x`, une entité `A[` non fermée) ;
+  - un nom fait de points dans une relation (`A........!`) ;
+  - un attribut d'entité suivi de nombreuses clés (`string id PK PK
+    PK …!`).
+
+  Un hôte qui lit des diagrammes venus d'ailleurs pouvait ainsi être
+  bloqué par un seul fichier. Une ligne piégée de 200 000 caractères
+  se lit maintenant en moins d'une seconde.
+  - La grammaire ne change pas. Les anciennes expressions restent
+    dans les tests comme référence (`test/browser/parse-linear.spec.js`,
+    `python/tests/test_parse_linear.py`). La nouvelle lecture rend les
+    mêmes résultats qu'elles sur toutes les lignes courtes d'un
+    alphabet piégeux et sur des lignes tirées au hasard.
+  - Un seul écart, côté TypeScript : dans le texte d'un membre sur
+    une ligne (`A : texte`) et dans le libellé d'une relation, `\r`,
+    U+2028 et U+2029 sont désormais des caractères ordinaires, comme
+    en Python. Avant, une telle ligne n'était pas reconnue côté
+    TypeScript alors qu'elle l'était côté Python.
+
 ## [1.1.1] — 2026-12-10
 
 ### Corrections
