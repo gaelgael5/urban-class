@@ -844,3 +844,225 @@ describe('trois relations ou plus entre les deux mêmes boîtes (a58bd4df)',
       expect(texte(r)).toEqual([ entre, couloir - 4 - 4, 'middle' ]);
     });
   });
+
+// ---------------------------------------------------------------------
+// ec74ab86 — cardinalités de points d'attache voisins
+// ---------------------------------------------------------------------
+
+/** L'exemple « Relations (auto) » du site de démonstration. */
+const DEMO_RELATIONS = Object.values(import.meta.glob(
+  '../../site/public/relations.mmd',
+  { query: '?raw', import: 'default', eager: true }))[0];
+
+/** Cas A : deux relations entre les deux mêmes boîtes. */
+const CARD_A = `classDiagram
+  class Commande
+  class Adresse
+  Commande "1" --> "0..1" Adresse : livraison
+  Commande "1" --> "0..1" Adresse : facturation
+`;
+
+/** Cas B : trois relations entre les deux mêmes boîtes (faisceau). */
+const CARD_B = `${ CARD_A }  Commande "1" --> "0..1" Adresse : retour
+`;
+
+/** Cas C : éventail, cardinalités larges du côté commun. */
+const CARD_C = `classDiagram
+  class Commande
+  class Client
+  class Adresse
+  class Ligne
+  Commande "0..1" --> "1" Client : client
+  Commande "0..1" --> "1" Adresse : livraison
+  Commande "0..*" --> "1" Ligne : lignes
+`;
+
+/** Cas D : deux rangées, sous une boîte parente. */
+const CARD_D = `classDiagram
+  class Base
+  class Commande
+  class Adresse
+  Base <|-- Commande
+  Base <|-- Adresse
+  Commande "1" --> "0..1" Adresse : livraison
+  Commande "1" --> "0..1" Adresse : facturation
+`;
+
+/** Les cardinalités dessinées : relation, texte, cadre (getBBox) et
+ * le bout du tracé qu'elles qualifient (le plus proche des deux). */
+function cardinalites(element, toutes = relations(element)) {
+  return toutes.flatMap((relation) => {
+    const group = svgOf(element)
+      .querySelector(`[data-item-id="${ relation.id }"]`);
+    const debut = relation.points[0];
+    const fin = relation.points[relation.points.length - 1];
+    return [ ...group.querySelectorAll(':scope > text') ]
+      .filter((node) => node !== relation.text)
+      .map((node) => {
+        const cadre = node.getBBox();
+        const centre = {
+          x: cadre.x + cadre.width / 2,
+          y: cadre.y + cadre.height / 2
+        };
+        const loin = (point) => Math.hypot(point.x - centre.x,
+          point.y - centre.y);
+        return {
+          relation,
+          texte: node.textContent,
+          node,
+          cadre,
+          centre,
+          bout: loin(debut) <= loin(fin) ? debut : fin,
+          loin
+        };
+      });
+  });
+}
+
+/** Les défauts de lecture des cardinalités (vide attendu) : une
+ * cardinalité recouvre une autre cardinalité, un libellé ou une boîte,
+ * un tracé d'une autre relation la traverse, ou elle est plus près
+ * d'un autre bout de tracé que du sien. */
+function cardinalitesIllisibles(element) {
+  const toutes = relations(element);
+  const cartes = cardinalites(element, toutes);
+  const cadres = boites(element);
+  const nom = (carte) => `${ carte.texte } (${ carte.relation.label
+    || carte.relation.id })`;
+  const bouts = toutes.flatMap((relation) => [ relation.points[0],
+    relation.points[relation.points.length - 1] ]);
+  const defauts = [];
+  cartes.forEach((carte, i) => {
+    for (const autre of cartes.slice(i + 1)) {
+      if (recouvre(carte.cadre, autre.cadre)) {
+        defauts.push(`${ nom(carte) } / ${ nom(autre) }`);
+      }
+    }
+    for (const relation of toutes) {
+      if (relation.cadre !== null && recouvre(carte.cadre, relation.cadre)) {
+        defauts.push(`${ nom(carte) } sous le libellé ${ relation.label }`);
+      }
+      if (relation !== carte.relation && segmentsDe(relation.points)
+        .some((segment) => traverse(carte.cadre, segment))) {
+        defauts.push(`${ nom(carte) } traversée par ${ relation.label
+          || relation.id }`);
+      }
+    }
+    for (const [ id, cadre ] of Object.entries(cadres)) {
+      if (recouvre(carte.cadre, cadre)) {
+        defauts.push(`${ nom(carte) } sur ${ id }`);
+      }
+    }
+    const propre = carte.loin(carte.bout);
+    if (bouts.some((bout) => bout !== carte.bout
+      && carte.loin(bout) <= propre)) {
+      defauts.push(`${ nom(carte) } plus près d'un autre bout`);
+    }
+  });
+  return defauts;
+}
+
+describe('cardinalités de points d\'attache voisins (ec74ab86)', () => {
+  it('cas A à D du ticket : chaque cardinalité se lit', async () => {
+    for (const [ texte, nombre ] of [ [ CARD_A, 4 ], [ CARD_B, 6 ],
+      [ CARD_C, 6 ], [ CARD_D, 4 ] ]) {
+      document.body.innerHTML = '';
+      const element = await monter(texte);
+      expect(cardinalites(element)).toHaveLength(nombre);
+      expect(cardinalitesIllisibles(element), texte).toEqual([]);
+      expect(libellesRecouverts(element)).toEqual([]);
+    }
+  });
+
+  it('cardinalités longues, puis après autoLayout()', async () => {
+    const longues = (texte) => texte.replaceAll('"0..1"', '"0..1000"')
+      .replaceAll('"0..*"', '"1..100"');
+    for (const texte of [ longues(CARD_A), longues(CARD_C) ]) {
+      document.body.innerHTML = '';
+      const element = await monter(texte, { readonly: false });
+      expect(cardinalitesIllisibles(element), texte).toEqual([]);
+      element.autoLayout();
+      await frames();
+      expect(cardinalitesIllisibles(element), texte).toEqual([]);
+    }
+  });
+
+  it('boîtes placées par l\'annexe : elles ne bougent pas', async () => {
+    const extend = {
+      version: 1,
+      items: {
+        Commande: { position: { x: 16, y: 16 } },
+        Adresse: { position: { x: 170, y: 16 } }
+      }
+    };
+    const element = await monter(CARD_A, { extend });
+    expect(boites(element).Commande).toMatchObject({ x: 16, y: 16 });
+    expect(boites(element).Adresse).toMatchObject({ x: 170, y: 16 });
+    expect(cardinalitesIllisibles(element)).toEqual([]);
+    expect(element.getSource().extend).toEqual(extend);
+
+    // trop de cardinalités pour le côté : rien ne bouge, rien ne casse
+    document.body.innerHTML = '';
+    const pleine = await monter(`classDiagram
+  class Commande
+  class Adresse
+${ Array.from({ length: 6 }, () =>
+    '  Commande "0..1000" --> "0..1000" Adresse\n').join('') }`, { extend });
+    expect(boites(pleine).Commande).toMatchObject({ x: 16, y: 16 });
+    expect(boites(pleine).Adresse).toMatchObject({ x: 170, y: 16 });
+    expect(cardinalites(pleine)).toHaveLength(12);
+    expect(pleine.getSource().extend).toEqual(extend);
+  });
+
+  it('une relation seule garde la place de ses cardinalités ; sans'
+    + ' cardinalité, les points d\'attache gardent leur pas', async () => {
+    const seule = await monter('classDiagram\n  class Commande\n'
+      + '  class Adresse\n  Commande "1" --> "0..1" Adresse : livraison\n');
+    const [ relation ] = relations(seule);
+    const debut = relation.points[0];
+    const fin = relation.points[relation.points.length - 1];
+    const { Commande, Adresse } = boites(seule);
+    expect(debut.x).toBe(Commande.x + Commande.width / 2);
+    expect(fin.x).toBe(Adresse.x + Adresse.width / 2);
+    const places = cardinalites(seule).map((carte) => [ carte.texte,
+      Number(carte.node.getAttribute('x')),
+      Number(carte.node.getAttribute('y')) ]);
+    // 14 px le long du tracé, 10 px de côté, ligne de base 4 px plus bas
+    expect(places).toEqual([
+      [ '1', debut.x - 10, debut.y + 14 + 4 ],
+      [ '0..1', fin.x - 10, fin.y + 14 + 4 ] ]);
+
+    document.body.innerHTML = '';
+    const sans = await monter(CARD_C.replace(/ "[^"]*"/g, ''));
+    const departs = relations(sans).map((r) => r.points[0].x)
+      .sort((a, b) => a - b);
+    expect(departs[1] - departs[0]).toBe(16);
+    expect(departs[2] - departs[1]).toBe(16);
+  });
+
+  it('l\'exemple « Relations (auto) » de la démo', async () => {
+    const element = await monter(DEMO_RELATIONS);
+    expect(cardinalites(element).filter((carte) => carte.texte === '0..1'))
+      .toHaveLength(4);
+    expect(cardinalitesIllisibles(element)).toEqual([]);
+    expect(libellesRecouverts(element)).toEqual([]);
+  });
+
+  it('l\'export SVG place les cardinalités comme le dessin', async () => {
+    const element = await monter(CARD_C);
+    const dessin = cardinalites(element).map((carte) => [ carte.texte,
+      Number(carte.node.getAttribute('x')),
+      Number(carte.node.getAttribute('y')) ]);
+    const { content } = await element.exportDiagram({ format: 'svg' });
+    const svg = new DOMParser().parseFromString(content, 'image/svg+xml');
+    const exportees = [ ...svg.querySelectorAll('text') ]
+      .filter((node) => [ '0..1', '0..*', '1' ].includes(node.textContent))
+      .map((node) => [ node.textContent, Number(node.getAttribute('x')),
+        Number(node.getAttribute('y')) ]);
+    // même dessin, à une translation près (marges de l'export)
+    const [ , dx, dy ] = exportees[0];
+    const [ , x0, y0 ] = dessin[0];
+    expect(exportees.map(([ t, x, y ]) => [ t, x - dx, y - dy ]))
+      .toEqual(dessin.map(([ t, x, y ]) => [ t, x - x0, y - y0 ]));
+  });
+});

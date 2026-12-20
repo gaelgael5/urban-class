@@ -990,6 +990,23 @@ function unitOf(direction: Direction): Position {
   }
 }
 
+// Cardinalités du genre class (ec74ab86) : centrées un peu le long du
+// tracé et un peu de côté, du côté où tombe le point d'attache de rang
+// précédent quand plusieurs tracés quittent un même côté de boîte
+// (spreadPorts). L'écart entre deux points d'attache leur fait la
+// place.
+/** Centre d'une cardinalité : distance le long du tracé, et de côté. */
+const CARD_ALONG = 14;
+const CARD_SIDE = 10;
+/** Hauteur du cadre d'une cardinalité (une ligne en SMALL_FONT_SIZE). */
+const CARD_H = 14;
+/** Air entre une cardinalité et le tracé voisin, halo compris. */
+const CARD_CLEAR = 2;
+/** Demi-largeur d'une flèche ou d'un losange d'extrémité (render/svg.ts).
+ * Une cardinalité, centrée à CARD_ALONG du bout, est à hauteur du
+ * marqueur du tracé voisin : elle doit aussi l'éviter. */
+const MARKER_HALF = 7;
+
 /**
  * Point d'ancrage (centre) d'une cardinalité du genre class, près de
  * l'extrémité `at` d'un tracé qui en part dans la direction `dir` :
@@ -997,7 +1014,42 @@ function unitOf(direction: Direction): Position {
  */
 export function cardinalityPoint(at: Position, dir: Direction): Position {
   const v = unitOf(dir);
-  return { x: at.x + v.x * 14 - v.y * 10, y: at.y + v.y * 14 + v.x * 10 };
+  return {
+    x: at.x + v.x * CARD_ALONG - v.y * CARD_SIDE,
+    y: at.y + v.y * CARD_ALONG + v.x * CARD_SIDE
+  };
+}
+
+/**
+ * Écart entre deux points d'attache voisins d'un même côté de boîte,
+ * le long de l'axe `axis` du côté : `card` est la largeur de la
+ * cardinalité du point de rang r (0 sans cardinalité), posée entre son
+ * tracé et celui du rang r − 1, et `previous` celle du rang r − 1,
+ * posée de l'autre côté de son tracé. Sans cardinalité, PORT_GAP.
+ * Sinon, la cardinalité du rang r tient entre les deux tracés : elle
+ * ne touche ni le tracé voisin ni son marqueur, ni la cardinalité
+ * voisine, et elle reste plus près de son tracé que du voisin.
+ */
+function portGap(axis: 'x' | 'y', card: number, previous: number): number {
+  // étendue d'une cardinalité le long du côté
+  const across = (width: number) => axis === 'x' ? width : CARD_H;
+  // ce qui dépasse du tracé du rang r − 1 vers le rang r
+  const spill = previous > 0
+    ? Math.max(0, across(previous) / 2 - CARD_SIDE)
+    : 0;
+  let gap = Math.max(PORT_GAP,
+    spill > 0 ? spill + CARD_CLEAR + MARKER_HALF : 0);
+  if (card > 0) {
+    // bords proche et lointain de la cardinalité, comptés depuis son
+    // tracé vers le rang r − 1
+    const near = CARD_SIDE - across(card) / 2;
+    const far = CARD_SIDE + across(card) / 2;
+    gap = Math.max(gap,
+      far + CARD_CLEAR + MARKER_HALF,
+      far + Math.max(0, near) + CARD_CLEAR,
+      far + spill + CARD_CLEAR);
+  }
+  return Math.ceil(gap);
 }
 
 /** true si `point` est sur le côté `side` de `rect`. */
@@ -1076,8 +1128,10 @@ function routeEdges(
     });
   }
   const bundleOf = bundlesAmong(edges, model.genre, measure, family);
+  const cardWidths = cardWidthsOf(edges, model.genre, measure, family);
   spreadPorts(edges, boxes, loopSides, model.genre,
-    bundleOffsets(edges, boxes, loopSides, bundleOf));
+    bundleOffsets(edges, boxes, loopSides, bundleOf, cardWidths),
+    cardWidths);
   separateLanes(edges, rects, loopSides, model.genre, bundleOf);
   for (const edge of edges) {
     if (!loopSides.has(edge.id)) {
@@ -1095,6 +1149,28 @@ function routeEdges(
   return edges;
 }
 
+/** Largeur des cardinalités aux deux bouts d'un tracé (0 sans). */
+type CardWidths = Record<'from' | 'to', number>;
+
+/** Les largeurs des cardinalités de chaque tracé ; le genre er n'en
+ * écrit pas (pattes de corbeau). */
+function cardWidthsOf(
+  edges: EdgeLayout[],
+  genre: 'class' | 'er',
+  measure: Measure,
+  family: string
+): CardWidths[] {
+  const font = fontOf(SMALL_FONT_SIZE, family);
+  const width = (text: string | null | undefined) =>
+    genre === 'class' && text !== null && text !== undefined && text !== ''
+      ? measure(text, font)
+      : 0;
+  return edges.map((edge) => ({
+    from: width(edge.relation.cardinality_class?.from),
+    to: width(edge.relation.cardinality_class?.to)
+  }));
+}
+
 /**
  * Faisceau entre une boîte et une autre placée sous elle, assez loin
  * (bundleGap) : ses tracés tout droits ne laissent aucune place aux
@@ -1109,7 +1185,8 @@ function bundleOffsets(
   edges: EdgeLayout[],
   boxes: Map<string, BoxLayout>,
   loopSides: Map<string, 'left' | 'right'>,
-  bundleOf: Array<Bundle | undefined>
+  bundleOf: Array<Bundle | undefined>,
+  cardWidths: CardWidths[]
 ): Map<string, number> {
   const offsets = new Map<string, number>();
   // les tracés qui arrivent sur chaque côté de boîte
@@ -1155,15 +1232,21 @@ function bundleOffsets(
     if (lower.y - (upper.y + upper.height) < bundleGap(count)) {
       continue; // trop près : les tracés restent droits
     }
-    // mêmes bornes et même pas que spreadPorts
-    const span = (rect: Rect) => {
+    // mêmes bornes que spreadPorts ; la demi-étendue des points
+    // d'attache majore la leur (cardinalités les plus larges partout),
+    // le pas qui laisse la place aux libellés la minore (PORT_GAP)
+    const span = (rect: Rect, box: string) => {
       const lo = rect.x + 8;
       const hi = rect.x + rect.width - 8;
       const step = Math.min(PORT_GAP, Math.max(0, (hi - lo) / (count - 1)));
-      return { lo, hi, centre: (lo + hi) / 2, half: step * (count - 1) / 2, step };
+      const card = Math.max(...bundle.edges.map((index) =>
+        cardWidths[index][edges[index].relation.from === box ? 'from' : 'to']));
+      const widest = portGap('x', card, card) * (count - 1);
+      const half = Math.min(widest, Math.max(0, hi - lo)) / 2;
+      return { lo, hi, centre: (lo + hi) / 2, half, step };
     };
-    const a = span(upper);
-    const b = span(lower);
+    const a = span(upper, top);
+    const b = span(lower, bottom);
     // le décalage qui laisse chaque libellé entre les tracés voisins
     const shift = Math.max(PORT_GAP,
       Math.ceil(bundle.widest - 2 * Math.min(a.step, b.step) + 8));
@@ -1195,13 +1278,17 @@ function bundleOffsets(
  * toutes au centre. L'ordre suit la direction où part chaque tracé
  * (pour qu'ils ne se croisent pas au départ) ; une extrémité seule
  * sur son côté reste au centre, sauf à céder la place d'une boucle.
+ * Deux extrémités voisines sont à PORT_GAP l'une de l'autre, plus si
+ * une cardinalité doit tenir entre leurs tracés (portGap) ; un côté
+ * trop court les resserre toutes ensemble.
  */
 function spreadPorts(
   edges: EdgeLayout[],
   boxes: Map<string, BoxLayout>,
   loopSides: Map<string, 'left' | 'right'>,
   genre: 'class' | 'er',
-  offsets: Map<string, number>
+  offsets: Map<string, number>,
+  cardWidths: CardWidths[]
 ): void {
   interface Endpoint {
     edge: number;
@@ -1296,20 +1383,28 @@ function spreadPorts(
     }
     // un faisceau en Z a son milieu décalé (bundleOffsets)
     const centre = (lo + hi) / 2 + (offsets.get(key) ?? 0);
-    const k = slots.length;
-    const step = k > 1
-      ? Math.min(PORT_GAP, Math.max(0, (hi - lo) / (k - 1)))
-      : 0;
-    // les rangs vont dans le sens de la tangente (n.y, -n.x)
+    // les rangs vont dans le sens de la tangente (n.y, -n.x) ; une
+    // cardinalité se pose du côté du rang précédent (cardinalityPoint)
     const n = unitOf(group.side);
     const sign = axis === 'x' ? n.y : -n.x;
     const ordered = slots.map((endpoints) => ({
       endpoints,
       phi: endpoints.reduce((sum, ep) => sum + ep.phi, 0) / endpoints.length,
-      tie: Math.min(...endpoints.map((ep) => ep.tie))
+      tie: Math.min(...endpoints.map((ep) => ep.tie)),
+      card: Math.max(...endpoints.map((ep) => cardWidths[ep.edge][ep.end]))
     })).sort((a, b) => b.phi - a.phi || a.tie - b.tie);
+    // position de chaque rang depuis le premier, puis l'ensemble
+    // centré, resserré si le côté est trop court
+    const at: number[] = [];
     ordered.forEach((slot, rank) => {
-      const value = centre + sign * (rank - (k - 1) / 2) * step;
+      at.push(rank === 0
+        ? 0
+        : at[rank - 1] + portGap(axis, slot.card, ordered[rank - 1].card));
+    });
+    const total = at[at.length - 1];
+    const scale = total > 0 ? Math.min(1, Math.max(0, hi - lo) / total) : 0;
+    ordered.forEach((slot, rank) => {
+      const value = centre + sign * (at[rank] - total / 2) * scale;
       for (const ep of slot.endpoints) {
         const points = edges[ep.edge].points;
         const i = ep.end === 'from' ? 0 : points.length - 1;
