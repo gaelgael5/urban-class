@@ -321,6 +321,7 @@ import_export:
     resultat: "{ format, genre, version, mediaType, filename (class.* ou er.* selon le genre), content, counts { exported, skipped } par catégorie (box, member, relation, note, line), warnings à codes stables } ; document vide : fichier valide + EXPORT_EMPTY"
     capacites_fichier: "export-capabilities.json livré dans le paquet Python (urban_class.mount le sert), identique octet pour octet à getExportCapabilities()"
     independance: "l'export est produit du modèle : élément jamais attaché, display:none ou hors écran rendent le même fichier ; aucun effet de bord sur le document"
+    boites_reference: "svg et png dessinent le contenu résolu des boîtes par référence, comme le dessin et getModel() ; une boîte dont la résolution a échoué sort avec son en-tête seul, comme à l'écran ; un export demandé pendant la résolution l'attend (exportSvg et getDiagramSvg aussi). mermaid et plantuml exportent le document seul, jamais le contenu résolu. exportDocument (sans élément, donc sans résolveur) dessine les en-têtes seuls"
 
 hors_perimetre:
   - réécriture Mermaid en Python

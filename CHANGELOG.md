@@ -32,6 +32,56 @@ une rupture du contrat est une version majeure).
 - Démo : l'exemple « Datasets (ER) » montre trois natures de liens et
   leur légende.
 
+### Corrections
+
+- **Export des boîtes par référence** (ticket 3e20ee3d, demandé pour
+  Ossie-studio) : l'image exportée (`exportDiagram`, SVG et PNG) ne
+  montrait que le titre de ces boîtes, sans les attributs ou membres
+  venus de `schemaResolver` que le dessin affiche. Elle montre
+  maintenant le même contenu que le dessin.
+  - Un export demandé pendant la résolution l'attend, puis montre le
+    contenu arrivé.
+  - Une boîte dont la résolution a échoué sort avec son titre seul,
+    comme à l'écran.
+  - `exportSvg()` et `getDiagramSvg()` suivent la même règle.
+  - Les exports texte (Mermaid, PlantUML) ne changent pas : ils
+    reprennent le document, qui n'écrit jamais ce contenu.
+  - `exportDocument`, sans élément donc sans résolveur, ne change pas :
+    titres seuls.
+
+## [1.1.2] — 2026-12-19
+
+Correctif de sécurité : une ligne piégée ne bloque plus la lecture.
+Aucun changement de contrat.
+
+### Corrections
+
+- **Lecture en temps linéaire** : les lignes de déclaration de
+  classe, d'annotation, de membre, de relation, d'entité et
+  d'attribut se lisent en un seul passage, côté navigateur
+  (`parseDiagram`, `parseAttributeText`) comme côté Python
+  (`urban_class.parse`). Jusqu'ici, certaines longues lignes
+  bloquaient la lecture plusieurs minutes, ou sans fin :
+  - une suite de blancs (`<<` suivi de quelques milliers de blancs,
+    `class A` puis des blancs puis `x`, une entité `A[` non fermée) ;
+  - un nom fait de points dans une relation (`A........!`) ;
+  - un attribut d'entité suivi de nombreuses clés (`string id PK PK
+    PK …!`).
+
+  Un hôte qui lit des diagrammes venus d'ailleurs pouvait ainsi être
+  bloqué par un seul fichier. Une ligne piégée de 200 000 caractères
+  se lit maintenant en moins d'une seconde.
+  - La grammaire ne change pas. Les anciennes expressions restent
+    dans les tests comme référence (`test/browser/parse-linear.spec.js`,
+    `python/tests/test_parse_linear.py`). La nouvelle lecture rend les
+    mêmes résultats qu'elles sur toutes les lignes courtes d'un
+    alphabet piégeux et sur des lignes tirées au hasard.
+  - Un seul écart, côté TypeScript : dans le texte d'un membre sur
+    une ligne (`A : texte`) et dans le libellé d'une relation, `\r`,
+    U+2028 et U+2029 sont désormais des caractères ordinaires, comme
+    en Python. Avant, une telle ligne n'était pas reconnue côté
+    TypeScript alors qu'elle l'était côté Python.
+
 ## [1.1.1] — 2026-12-10
 
 ### Corrections

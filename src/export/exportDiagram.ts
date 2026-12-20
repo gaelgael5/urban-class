@@ -31,9 +31,13 @@ import { DEFAULTS, type Palette } from '../render/palette.ts';
 import { EXPORT_FORMATS } from './capabilities.ts';
 import { fontFallback, rasterize } from './raster.ts';
 
-/** Ce que l'export lit : le document, ou pourquoi il n'y en a pas. */
+/** Ce que l'export lit : le document, ou pourquoi il n'y en a pas.
+ * `drawn` : le modèle que montre le dessin (contenu résolu des boîtes
+ * par référence compris) — les images (svg, png) le dessinent ; les
+ * textes (mermaid, plantuml) restent ceux du document, qui n'écrit
+ * jamais ce contenu. Absent : le modèle du document. */
 export type ExportSource =
-  | { kind: 'document'; doc: UrbanClassDocument }
+  | { kind: 'document'; doc: UrbanClassDocument; drawn?: ClassModel }
   | { kind: 'none' }
   | { kind: 'invalid'; error: UrbanClassError };
 
@@ -215,7 +219,10 @@ export async function runExport(source: ExportSource, request: unknown,
       undefined, { cause: source.error });
   }
   const doc = source.doc;
-  const model = doc.getModel();
+  const image = format.id === 'svg' || format.id === 'png';
+  const model = image
+    ? source.drawn ?? doc.getModel()
+    : doc.getModel();
   const genre = effectiveGenre(format, resolved.genre, model.genre);
   const exported = countModel(model);
   const skipped: Record<string, number> = {};
@@ -228,7 +235,7 @@ export async function runExport(source: ExportSource, request: unknown,
   let content: string | Uint8Array;
 
   try {
-    if (format.id === 'svg' || format.id === 'png') {
+    if (image) {
       // les lignes non interprétées ne sont pas dessinées
       for (const line of unknown) {
         warnings.push({ code: 'EXPORT_LINE_SKIPPED',
