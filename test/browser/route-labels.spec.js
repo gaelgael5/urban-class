@@ -597,3 +597,250 @@ describe('titre long et icône de référence (84585092)', () => {
     expect(recouvre(annotation.getBBox(), icone)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------
+// a58bd4df — trois relations ou plus entre les deux mêmes boîtes
+// ---------------------------------------------------------------------
+
+const FAISCEAU_ER = `erDiagram
+  CLIENT ||--o{ COMMANDE : passe
+  CLIENT ||--o{ COMMANDE : reference
+  CLIENT ||--o{ COMMANDE : lien
+`;
+
+const FAISCEAU_CLASSE = `classDiagram
+  class Client
+  class Commande
+  Client --> Commande : passe
+  Client --> Commande : reference
+  Client --> Commande : lien
+`;
+
+const QUATRIEME_ER = '  CLIENT ||--o{ COMMANDE : quatrieme_relation\n';
+const QUATRIEME_CLASSE = '  Client --> Commande : quatrieme_relation\n';
+
+/** Les segments d'un tracé, en rectangles (largeur ou hauteur nulle). */
+const segmentsDe = (points) => points.slice(1).map((b, i) => {
+  const a = points[i];
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(b.x - a.x),
+    height: Math.abs(b.y - a.y)
+  };
+});
+
+/** Distance entre deux rectangles (0 s'ils se touchent). */
+const distance = (a, b) => Math.hypot(
+  Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width)),
+  Math.max(0, a.y - (b.y + b.height), b.y - (a.y + a.height)));
+
+/** Distance entre le cadre d'un libellé et un tracé. */
+const eloignement = (cadre, points) =>
+  Math.min(...segmentsDe(points).map((s) => distance(cadre, s)));
+
+/** Un segment passe à travers le cadre d'un libellé. */
+const traverse = (cadre, segment) =>
+  segment.x < cadre.x + cadre.width && segment.x + segment.width > cadre.x
+  && segment.y < cadre.y + cadre.height
+  && segment.y + segment.height > cadre.y;
+
+/** La place d'un marqueur d'extrémité (12 px, render/layout.ts
+ * MARKER_SIZE) : le long du segment qui quitte la boîte. */
+function marqueurs(points) {
+  const zone = (bout, suivant) => {
+    const dx = Math.sign(suivant.x - bout.x);
+    const dy = Math.sign(suivant.y - bout.y);
+    const fin = { x: bout.x + dx * 12, y: bout.y + dy * 12 };
+    return {
+      x: Math.min(bout.x, fin.x) - (dy !== 0 ? 6 : 0),
+      y: Math.min(bout.y, fin.y) - (dx !== 0 ? 6 : 0),
+      width: Math.abs(fin.x - bout.x) + (dy !== 0 ? 12 : 0),
+      height: Math.abs(fin.y - bout.y) + (dx !== 0 ? 12 : 0)
+    };
+  };
+  const n = points.length;
+  return [ zone(points[0], points[1]), zone(points[n - 1], points[n - 2]) ];
+}
+
+/** Les critères 1 et 2 du ticket : aucun libellé ne traverse le tracé
+ * d'une autre relation ni ne recouvre une boîte, un autre libellé ou un
+ * marqueur d'extrémité ; le tracé le plus proche d'un libellé est le
+ * sien. */
+function faisceauLisible(element, nombre) {
+  const toutes = relations(element);
+  expect(toutes).toHaveLength(nombre);
+  expect(libellesRecouverts(element)).toEqual([]);
+  expect(libellesCaches(element)).toEqual([]);
+  expect(segmentsCommuns(element)).toEqual([]);
+  const defauts = [];
+  for (const relation of toutes) {
+    if (relation.label === '') {
+      continue;
+    }
+    expect(relation.cadre, relation.label).not.toBeNull();
+    for (const autre of toutes) {
+      if (autre === relation) {
+        continue;
+      }
+      if (segmentsDe(autre.points).some((s) => traverse(relation.cadre, s))) {
+        defauts.push(`${ relation.label } traverse ${ autre.label }`);
+      }
+      if (eloignement(relation.cadre, autre.points)
+        <= eloignement(relation.cadre, relation.points)) {
+        defauts.push(`${ relation.label } plus près de ${ autre.label }`);
+      }
+    }
+    for (const autre of toutes) {
+      if (marqueurs(autre.points).some((zone) =>
+        recouvre(relation.cadre, zone))) {
+        defauts.push(`${ relation.label } sur un marqueur de ${ autre.label }`);
+      }
+    }
+  }
+  expect(defauts).toEqual([]);
+}
+
+
+describe('trois relations ou plus entre les deux mêmes boîtes (a58bd4df)',
+  () => {
+    it('reproduction du ticket, entité-relation', async () => {
+      faisceauLisible(await monter(FAISCEAU_ER), 3);
+    });
+
+    it('reproduction du ticket, classes', async () => {
+      faisceauLisible(await monter(FAISCEAU_CLASSE), 3);
+    });
+
+    it('quatre relations, les deux genres', async () => {
+      faisceauLisible(await monter(FAISCEAU_ER + QUATRIEME_ER), 4);
+      document.body.innerHTML = '';
+      faisceauLisible(await monter(FAISCEAU_CLASSE + QUATRIEME_CLASSE), 4);
+    });
+
+    it('même résultat après autoLayout()', async () => {
+      for (const texte of [ FAISCEAU_ER, FAISCEAU_CLASSE + QUATRIEME_CLASSE ]) {
+        document.body.innerHTML = '';
+        const element = await monter(texte, { readonly: false });
+        element.autoLayout();
+        await frames();
+        expect(Object.keys(element.getSource().extend.items))
+          .toHaveLength(2);
+        faisceauLisible(element, element.getModel().relations.length);
+      }
+    });
+
+    it('un faisceau qui partage son couloir avec d\'autres relations',
+      async () => {
+        // l'exemple « Relations (auto) » de la démo : livraison,
+        // facturation et retour passent sous la rangée, avec client et
+        // lignes
+        const element = await monter(`classDiagram
+  class Commande {
+    +string id
+    +Client client
+    +Adresse livraison
+    +Ligne[] lignes
+  }
+  class Client {
+    +string nom
+  }
+  class Adresse
+  class Ligne {
+    +int quantite
+  }
+  class Element {
+    +string uid
+  }
+  Commande --> "1" Client : client
+  Commande --> "0..1" Adresse : livraison
+  Commande --> Adresse : facturation
+  Commande --> Adresse : retour
+  Commande --> "*" Ligne : lignes
+  Element <|-- Ligne
+`);
+        faisceauLisible(element, 6);
+      });
+
+    it('boîtes placées trop près par l\'annexe : elles restent où elles'
+      + ' sont, aucun libellé n\'en recouvre un autre', async () => {
+      const positions = {
+        version: 1,
+        items: {
+          CLIENT: { position: { x: 16, y: 16 } },
+          COMMANDE: { position: { x: 16, y: 106 } }
+        }
+      };
+      for (const texte of [ FAISCEAU_ER, FAISCEAU_ER + QUATRIEME_ER ]) {
+        document.body.innerHTML = '';
+        const element = await monter(texte, {
+          extend: structuredClone(positions)
+        });
+        expect(boites(element).CLIENT).toMatchObject({ x: 16, y: 16 });
+        expect(boites(element).COMMANDE).toMatchObject({ x: 16, y: 106 });
+        expect(element.getSource().extend.items).toEqual(positions.items);
+        expect(libellesRecouverts(element)).toEqual([]);
+      }
+    });
+
+    it('placées assez loin par l\'annexe : les libellés se lisent, les'
+      + ' boîtes ne bougent pas', async () => {
+      const element = await monter(FAISCEAU_ER + QUATRIEME_ER, {
+        extend: {
+          version: 1,
+          items: {
+            CLIENT: { position: { x: 40, y: 20 } },
+            COMMANDE: { position: { x: 40, y: 220 } }
+          }
+        }
+      });
+      expect(boites(element).CLIENT).toMatchObject({ x: 40, y: 20 });
+      expect(boites(element).COMMANDE).toMatchObject({ x: 40, y: 220 });
+      faisceauLisible(element, 4);
+    });
+
+    it('une ou deux relations entre deux boîtes gardent leurs tracés et'
+      + ' leurs libellés', async () => {
+      // tracés et libellés d'avant le correctif, rapportés aux cadres
+      // des boîtes (leur largeur dépend des polices de la machine)
+      const centre = (box) => box.x + box.width / 2;
+      const bas = (box) => box.y + box.height;
+      const texte = (relation) => [ Number(relation.text.getAttribute('x')),
+        Number(relation.text.getAttribute('y')),
+        relation.text.getAttribute('text-anchor') ];
+
+      const er = await monter('erDiagram\n  CLIENT ||--o{ COMMANDE : passe\n'
+        + '  CLIENT ||--o{ COMMANDE : reference\n');
+      const { CLIENT, COMMANDE } = boites(er);
+      const c = centre(CLIENT);
+      const milieu = (bas(CLIENT) + COMMANDE.y) / 2;
+      const [ passe, reference ] = relations(er);
+      expect(COMMANDE.y - bas(CLIENT)).toBe(56);
+      expect(passe.polyline).toBe(`${ c - 8 },${ bas(CLIENT) } ${ c - 8 },${ COMMANDE.y }`);
+      expect(reference.polyline)
+        .toBe(`${ c + 8 },${ bas(CLIENT) } ${ c + 8 },${ COMMANDE.y }`);
+      expect(texte(passe)).toEqual([ c - 14, milieu + 4, 'end' ]);
+      expect(texte(reference)).toEqual([ c + 14, milieu + 4, 'start' ]);
+
+      document.body.innerHTML = '';
+      const classe = await monter('classDiagram\n  class Client\n'
+        + '  class Commande\n  Client --> Commande : passe\n'
+        + '  Client --> Commande : reference\n');
+      const { Client, Commande } = boites(classe);
+      const couloir = Math.max(bas(Client), bas(Commande)) + 24;
+      const [ p, r ] = relations(classe);
+      expect(p.polyline).toBe([
+        `${ centre(Client) - 8 },${ bas(Client) }`,
+        `${ centre(Client) - 8 },${ couloir + 4 }`,
+        `${ centre(Commande) + 8 },${ couloir + 4 }`,
+        `${ centre(Commande) + 8 },${ bas(Commande) }` ].join(' '));
+      expect(r.polyline).toBe([
+        `${ centre(Client) + 8 },${ bas(Client) }`,
+        `${ centre(Client) + 8 },${ couloir - 4 }`,
+        `${ centre(Commande) - 8 },${ couloir - 4 }`,
+        `${ centre(Commande) - 8 },${ bas(Commande) }` ].join(' '));
+      const entre = (centre(Client) + centre(Commande)) / 2;
+      expect(texte(p)).toEqual([ entre, couloir + 4 + 4 + 11, 'middle' ]);
+      expect(texte(r)).toEqual([ entre, couloir - 4 - 4, 'middle' ]);
+    });
+  });

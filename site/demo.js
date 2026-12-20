@@ -538,7 +538,7 @@ const PAGE = `
             title="Style des relations porté par l'annexe (items.<id>.style : couleur, trait, épaisseur) et légende (diagram.legende)">Datasets (ER)</button>
           <button data-exemple="heritage">Héritage (auto)</button>
           <button data-exemple="relations"
-            title="Plusieurs relations d'une même classe, une relation réflexive, un titre long à côté de l'icône de référence">Relations (auto)</button>
+            title="Plusieurs relations d'une même classe, trois relations entre les deux mêmes boîtes (livraison, facturation, retour), une relation réflexive, un titre long à côté de l'icône de référence">Relations (auto)</button>
           <button data-exemple="constructions">Constructions</button>
           <label class="bouton">Fichier local…
             <input id="fichier-local" type="file" accept=".mmd,.txt,.puml,.plantuml" hidden>

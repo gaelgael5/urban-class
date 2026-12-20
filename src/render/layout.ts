@@ -595,6 +595,37 @@ export function layoutDiagram(
         ? roomOf(row[0]).left + roomOf(row[row.length - 1]).right
         : 0));
     const widest = Math.max(0, ...rowWidths);
+    // l'écart sous chaque rangée : plus grand là où passe un faisceau
+    // (a58bd4df), pour les couloirs et leurs libellés — en Z entre deux
+    // rangées voisines, en U sous une rangée. Les couloirs d'un faisceau
+    // côtoient ceux des autres relations qui passent par cet écart
+    // (entre deux boîtes de la rangée, ou vers la rangée suivante) :
+    // toutes comptent.
+    const through = layers.map(() => 0);
+    for (const relation of model.relations) {
+      const layerA = layerOf.get(relation.from);
+      const layerB = layerOf.get(relation.to);
+      if (relation.from !== relation.to && layerA !== undefined
+        && layerB !== undefined && Math.abs(layerA - layerB) <= 1) {
+        through[Math.min(layerA, layerB)]++;
+      }
+    }
+    const gapAfter = layers.map(() => LAYER_GAP);
+    for (const { a, b } of bundlesOf(model)) {
+      const layerA = layerOf.get(a);
+      const layerB = layerOf.get(b);
+      if (layerA === undefined || layerB === undefined) {
+        continue;
+      }
+      const upper = Math.min(layerA, layerB);
+      if (layerA === layerB) {
+        gapAfter[upper] = Math.max(gapAfter[upper],
+          bundleDepth(through[upper]));
+      } else if (Math.abs(layerA - layerB) === 1) {
+        gapAfter[upper] = Math.max(gapAfter[upper],
+          bundleGap(through[upper]));
+      }
+    }
     let y = startY;
     for (let i = 0; i < layers.length; i++) {
       const row = layers[i];
@@ -614,7 +645,7 @@ export function layoutDiagram(
           + (rank + 1 < row.length ? gapBetween(id, row[rank + 1]) : 0);
         rowHeight = Math.max(rowHeight, box.rect.height);
       }
-      y += rowHeight + LAYER_GAP;
+      y += rowHeight + gapAfter[i];
     }
   }
 
@@ -737,6 +768,118 @@ const LANE_GROUP_MAX = 12;
  * ligne de base. */
 const LABEL_H = 14;
 const LABEL_ASCENT = 11;
+
+// Faisceaux (a58bd4df) : au moins BUNDLE_MIN relations entre les deux
+// mêmes boîtes, dont l'une au moins a un libellé. Côte à côte à 16 px,
+// leurs tracés ne laissent aucune place libre aux libellés du milieu :
+// chaque tracé reçoit un couloir horizontal à lui, et deux couloirs
+// voisins sont écartés de quoi poser un libellé entre eux.
+/** Nombre de relations entre deux mêmes boîtes qui fait un faisceau.
+ * À deux, chaque libellé se pose d'un côté du faisceau. */
+const BUNDLE_MIN = 3;
+/** Pas entre deux couloirs d'un faisceau : un libellé posé contre un
+ * couloir ne touche pas le couloir voisin (halo compris). */
+const BUNDLE_LANE_GAP = 20;
+/** Entre une boîte et le couloir le plus proche d'un faisceau : le
+ * marqueur d'extrémité, puis le libellé posé contre le couloir, qui
+ * ne le recouvre pas. */
+const BUNDLE_CLEAR = MARKER_SIZE + LABEL_H + 4;
+
+/** L'écart vertical que demandent `count` couloirs, dont ceux d'un
+ * faisceau en Z, entre une boîte et celle placée sous elle. */
+function bundleGap(count: number): number {
+  return 2 * BUNDLE_CLEAR + (count - 1) * BUNDLE_LANE_GAP;
+}
+
+/** La place que demandent, sous une rangée, `count` couloirs dont ceux
+ * d'un faisceau en U entre deux boîtes de la rangée, leurs libellés
+ * compris, avant la rangée suivante. */
+function bundleDepth(count: number): number {
+  return BUNDLE_CLEAR + LANE_GAP + (count - 1) * BUNDLE_LANE_GAP
+    + LABEL_H + 4 + ROUTE_CLEARANCE;
+}
+
+/** Clé de la paire de boîtes d'une relation qui peut faire partie
+ * d'un faisceau ; null pour une boucle ou une flèche d'héritage (elles
+ * se rejoignent en un triangle commun). */
+function bundleKeyOf(relation: Relation, genre: 'class' | 'er'): string | null {
+  if (relation.from === relation.to) {
+    return null;
+  }
+  if (genre === 'class' && (relation.type_class === 'inheritance'
+    || relation.type_class === 'realization')) {
+    return null;
+  }
+  return relation.from < relation.to
+    ? `${ relation.from }\u0000${ relation.to }`
+    : `${ relation.to }\u0000${ relation.from }`;
+}
+
+/** Les faisceaux d'un modèle : leurs deux boîtes. */
+function bundlesOf(model: ClassModel): Array<{ a: string; b: string }> {
+  const pairs = new Map<string, Relation[]>();
+  for (const relation of model.relations) {
+    const key = bundleKeyOf(relation, model.genre);
+    if (key !== null) {
+      const list = pairs.get(key);
+      if (list === undefined) {
+        pairs.set(key, [ relation ]);
+      } else {
+        list.push(relation);
+      }
+    }
+  }
+  return [ ...pairs.values() ]
+    .filter((relations) => relations.length >= BUNDLE_MIN
+      && relations.some((relation) => relation.label !== ''))
+    .map((relations) => ({ a: relations[0].from, b: relations[0].to }));
+}
+
+/** Un faisceau parmi les tracés : ses tracés (indices) et la largeur
+ * de son plus long libellé. */
+interface Bundle {
+  edges: number[];
+  widest: number;
+}
+
+/** Le faisceau de chaque tracé (indice), undefined hors faisceau. */
+function bundlesAmong(
+  edges: EdgeLayout[],
+  genre: 'class' | 'er',
+  measure: Measure,
+  family: string
+): Array<Bundle | undefined> {
+  const font = fontOf(LABEL_FONT_SIZE, family);
+  const pairs = new Map<string, number[]>();
+  edges.forEach((edge, index) => {
+    const key = bundleKeyOf(edge.relation, genre);
+    if (key !== null) {
+      const list = pairs.get(key);
+      if (list === undefined) {
+        pairs.set(key, [ index ]);
+      } else {
+        list.push(index);
+      }
+    }
+  });
+  const of = new Array<Bundle | undefined>(edges.length).fill(undefined);
+  for (const members of pairs.values()) {
+    const labels = members.map((index) => edges[index].relation.label);
+    if (members.length < BUNDLE_MIN || labels.every((text) => text === '')) {
+      continue;
+    }
+    const bundle: Bundle = {
+      edges: members,
+      widest: Math.max(...labels.map((text) => text === ''
+        ? 0
+        : Math.ceil(measure(text, font))))
+    };
+    for (const index of members) {
+      of[index] = bundle;
+    }
+  }
+  return of;
+}
 
 interface LoopPlan {
   box: string;
@@ -932,8 +1075,10 @@ function routeEdges(
       label: null
     });
   }
-  spreadPorts(edges, boxes, loopSides, model.genre);
-  separateLanes(edges, rects, loopSides, model.genre);
+  const bundleOf = bundlesAmong(edges, model.genre, measure, family);
+  spreadPorts(edges, boxes, loopSides, model.genre,
+    bundleOffsets(edges, boxes, loopSides, bundleOf));
+  separateLanes(edges, rects, loopSides, model.genre, bundleOf);
   for (const edge of edges) {
     if (!loopSides.has(edge.id)) {
       edge.points = simplify(edge.points);
@@ -945,8 +1090,104 @@ function routeEdges(
       }
     }
   }
-  placeLabels(edges, boxes, loopSides, measure, family, model.genre);
+  placeLabels(edges, boxes, loopSides, measure, family, model.genre,
+    bundleOf);
   return edges;
+}
+
+/**
+ * Faisceau entre une boîte et une autre placée sous elle, assez loin
+ * (bundleGap) : ses tracés tout droits ne laissent aucune place aux
+ * libellés du milieu. Ses points d'attache sont décalés, vers la
+ * droite sur une boîte et vers la gauche sur l'autre, pour que chaque
+ * tracé fasse un Z dont le segment horizontal porte son libellé ;
+ * separateLanes les met ensuite sur des couloirs distincts. Seulement
+ * sur des côtés de boîte où n'arrive aucun autre tracé. Rend le
+ * décalage du milieu de chaque côté concerné (clé « boîte|côté »).
+ */
+function bundleOffsets(
+  edges: EdgeLayout[],
+  boxes: Map<string, BoxLayout>,
+  loopSides: Map<string, 'left' | 'right'>,
+  bundleOf: Array<Bundle | undefined>
+): Map<string, number> {
+  const offsets = new Map<string, number>();
+  // les tracés qui arrivent sur chaque côté de boîte
+  const arriving = new Map<string, Set<number>>();
+  edges.forEach((edge, index) => {
+    if (loopSides.has(edge.id) || edge.points.length < 2) {
+      return;
+    }
+    for (const key of [ `${ edge.relation.from }|${ edge.fromDir }`,
+      `${ edge.relation.to }|${ edge.toDir }` ]) {
+      const set = arriving.get(key);
+      if (set === undefined) {
+        arriving.set(key, new Set([ index ]));
+      } else {
+        set.add(index);
+      }
+    }
+  });
+  const exclusive = (key: string, bundle: Bundle) =>
+    [ ...arriving.get(key) ?? [] ].every((index) => bundleOf[index] === bundle);
+
+  for (const bundle of new Set(bundleOf)) {
+    if (bundle === undefined) {
+      continue;
+    }
+    // la boîte du haut (quittée par le bas) et celle du bas
+    const first = edges[bundle.edges[0]];
+    const sideAt = (edge: EdgeLayout, box: string) =>
+      edge.relation.from === box ? edge.fromDir : edge.toDir;
+    const ids = [ first.relation.from, first.relation.to ];
+    const top = ids.find((id) => sideAt(first, id) === 'down');
+    const bottom = ids.find((id) => sideAt(first, id) === 'up');
+    if (top === undefined || bottom === undefined || top === bottom
+      || bundle.edges.some((index) => sideAt(edges[index], top) !== 'down'
+        || sideAt(edges[index], bottom) !== 'up')
+      || !exclusive(`${ top }|down`, bundle)
+      || !exclusive(`${ bottom }|up`, bundle)) {
+      continue;
+    }
+    const upper = boxes.get(top)!.rect;
+    const lower = boxes.get(bottom)!.rect;
+    const count = bundle.edges.length;
+    if (lower.y - (upper.y + upper.height) < bundleGap(count)) {
+      continue; // trop près : les tracés restent droits
+    }
+    // mêmes bornes et même pas que spreadPorts
+    const span = (rect: Rect) => {
+      const lo = rect.x + 8;
+      const hi = rect.x + rect.width - 8;
+      const step = Math.min(PORT_GAP, Math.max(0, (hi - lo) / (count - 1)));
+      return { lo, hi, centre: (lo + hi) / 2, half: step * (count - 1) / 2, step };
+    };
+    const a = span(upper);
+    const b = span(lower);
+    // le décalage qui laisse chaque libellé entre les tracés voisins
+    const shift = Math.max(PORT_GAP,
+      Math.ceil(bundle.widest - 2 * Math.min(a.step, b.step) + 8));
+    const apart = a.centre - b.centre;
+    const extra = Math.max(0, shift - Math.abs(apart));
+    if (extra === 0) {
+      continue;
+    }
+    const dir = apart >= 0 ? 1 : -1;
+    const roomA = Math.max(0, dir > 0
+      ? a.hi - (a.centre + a.half)
+      : (a.centre - a.half) - a.lo);
+    const roomB = Math.max(0, dir > 0
+      ? (b.centre - b.half) - b.lo
+      : b.hi - (b.centre + b.half));
+    const moveA = Math.min(roomA, Math.max(extra / 2, extra - roomB));
+    const moveB = Math.min(roomB, extra - moveA);
+    if (Math.abs(apart) + moveA + moveB < PORT_GAP) {
+      continue; // boîtes trop étroites : pas de Z lisible
+    }
+    offsets.set(`${ top }|down`, Math.round(dir * moveA));
+    offsets.set(`${ bottom }|up`, Math.round(-dir * moveB));
+  }
+  return offsets;
 }
 
 /**
@@ -959,7 +1200,8 @@ function spreadPorts(
   edges: EdgeLayout[],
   boxes: Map<string, BoxLayout>,
   loopSides: Map<string, 'left' | 'right'>,
-  genre: 'class' | 'er'
+  genre: 'class' | 'er',
+  offsets: Map<string, number>
 ): void {
   interface Endpoint {
     edge: number;
@@ -1052,7 +1294,8 @@ function spreadPorts(
       lo += 8;
       hi -= 8;
     }
-    const centre = (lo + hi) / 2;
+    // un faisceau en Z a son milieu décalé (bundleOffsets)
+    const centre = (lo + hi) / 2 + (offsets.get(key) ?? 0);
     const k = slots.length;
     const step = k > 1
       ? Math.min(PORT_GAP, Math.max(0, (hi - lo) / (k - 1)))
@@ -1200,7 +1443,8 @@ function separateLanes(
   edges: EdgeLayout[],
   rects: Rect[],
   loopSides: Map<string, 'left' | 'right'>,
-  genre: 'class' | 'er'
+  genre: 'class' | 'er',
+  bundleOf: Array<Bundle | undefined>
 ): void {
   const trees = edges.map((edge) => treeKeyOf(edge, genre));
   const related = (i: number, j: number) =>
@@ -1263,10 +1507,17 @@ function separateLanes(
     const live = members.map((s) => current[s.edge][s.index]);
     const coords = live.map((s) => s.coord);
     const base = Math.round(coords.reduce((a, b) => a + b, 0) / coords.length);
+    // des couloirs horizontaux où passe un faisceau (a58bd4df), qu'ils
+    // partagent ou non avec d'autres tracés : écartés de quoi poser un
+    // libellé entre deux, et assez loin des boîtes pour que les
+    // marqueurs d'extrémité tiennent avant le coude
+    const labelled = members.every((s) => s.horizontal)
+      && members.some((s) => bundleOf[s.edge] !== undefined);
+    const pitch = labelled ? BUNDLE_LANE_GAP : LANE_GAP;
 
     // seuls comptent les boîtes et les traits proches : les couloirs
     // ne bougent que de quelques pas autour des tracés concernés
-    const reach = (4 + members.length) * LANE_GAP;
+    const reach = (4 + members.length) * pitch;
     const area = boundsOf(affected.flatMap((index) => edges[index].points));
     const near = (lo: Position, hi: Position) =>
       lo.x <= area.x + area.width + reach && hi.x >= area.x - reach
@@ -1296,13 +1547,24 @@ function separateLanes(
     const tracks = trackEnds.length;
 
     /** Le coût d'une disposition : boîtes traversées, segments encore
-     * confondus, croisements, puis le moins de déplacement. */
+     * confondus, croisements, (faisceau) marqueurs sans place avant le
+     * coude, puis le moins de déplacement. */
     const costOf = (paths: Map<number, Position[]>, movement: number) => {
       let hits = 0;
       let overlaps = 0;
       let crossings = 0;
+      let cramped = 0;
       const mine = affected.map((index) =>
         segmentsOf(paths.get(index)!, index, false));
+      if (labelled) {
+        for (const segments of mine) {
+          for (const end of [ segments[0], segments[segments.length - 1] ]) {
+            if (end.hi - end.lo < BUNDLE_CLEAR) {
+              cramped++;
+            }
+          }
+        }
+      }
       for (const segments of mine) {
         for (const rect of nearRects) {
           if (segments.some((s) => segmentHits(
@@ -1335,7 +1597,7 @@ function separateLanes(
           }
         }
       }
-      return hits * 1000 + overlaps * 100 + crossings * 10
+      return hits * 1000 + overlaps * 100 + crossings * 10 + cramped * 5
         + movement / 1000;
     };
 
@@ -1345,17 +1607,25 @@ function separateLanes(
       [ index, edges[index].points.map((p) => ({ ...p })) ]));
     let best = original;
     let bestCost = costOf(original, 0);
+    const identity = Array.from({ length: tracks }, (_, i) => i);
     const orders = tracks <= 4
       ? permutations(tracks)
-      : [ Array.from({ length: tracks }, (_, i) => i) ];
+      : labelled
+        // un faisceau en Z ne se croise pas dans l'un des deux sens
+        ? [ identity, identity.map((rank) => tracks - 1 - rank) ]
+        : [ identity ];
+    // un faisceau en U s'éloigne des boîtes de plusieurs pas
+    const shifts = labelled
+      ? [ 0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6 ]
+      : [ 0, 1, -1, 2, -2, 3, -3 ];
     for (const ranks of orders) {
-      for (const shift of [ 0, 1, -1, 2, -2, 3, -3 ]) {
+      for (const shift of shifts) {
         const paths = new Map<number, Position[]>(affected.map((index) =>
           [ index, edges[index].points.map((p) => ({ ...p })) ]));
         let movement = 0;
         members.forEach((s, m) => {
-          const value = base
-            + (shift + ranks[trackOf[m]] - (tracks - 1) / 2) * LANE_GAP;
+          const value = base + shift * LANE_GAP
+            + (ranks[trackOf[m]] - (tracks - 1) / 2) * pitch;
           movement += Math.abs(value - coords[m]);
           const points = paths.get(s.edge)!;
           const axis = s.horizontal ? 'y' : 'x';
@@ -1387,7 +1657,8 @@ function placeLabels(
   loopSides: Map<string, 'left' | 'right'>,
   measure: Measure,
   family: string,
-  genre: 'class' | 'er'
+  genre: 'class' | 'er',
+  bundleOf: Array<Bundle | undefined>
 ): void {
   const font = fontOf(LABEL_FONT_SIZE, family);
   const cardFont = fontOf(SMALL_FONT_SIZE, family);
@@ -1471,6 +1742,16 @@ function placeLabels(
     } else {
       const total = pathLength(edge.points);
       const candidates: LabelLayout[] = [];
+      // dans un faisceau, la place du libellé est contre le couloir de
+      // son tracé (son segment horizontal intérieur), au milieu
+      const lane = bundleOf[index] !== undefined
+        ? laneOf(edge.points)
+        : null;
+      if (lane !== null) {
+        candidates.push(
+          make(lane.x, lane.y - 4, 'middle', width),
+          make(lane.x, lane.y + 4 + LABEL_ASCENT, 'middle', width));
+      }
       for (const fraction of [ 0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8 ]) {
         const { point, horizontal } = pointAlong(edge.points, total * fraction);
         candidates.push(make(point.x, point.y - 4, 'middle', width));
@@ -1525,6 +1806,23 @@ function placeLabels(
     edge.label = choice;
     placed.push(footprint(choice));
   }
+}
+
+/** Le milieu du plus long segment horizontal intérieur d'un tracé (ses
+ * deux bouts sont des coudes) ; null s'il n'y en a pas. */
+function laneOf(points: Position[]): Position | null {
+  let best: Position | null = null;
+  let longest = 0;
+  for (let i = 1; i + 2 < points.length; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const length = Math.abs(b.x - a.x);
+    if (a.y === b.y && length > longest) {
+      longest = length;
+      best = { x: (a.x + b.x) / 2, y: a.y };
+    }
+  }
+  return best;
 }
 
 /** Le point à `distance` le long d'un tracé, et l'orientation du
