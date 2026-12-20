@@ -33,6 +33,17 @@
 
 import { UrbanClassError } from '../errors.ts';
 import { sanitizeName } from '../model/names.ts';
+import {
+  findThrows,
+  matchAttribute,
+  matchFinalBrace,
+  matchMethod,
+  matchNoteOf,
+  matchNoteOfBlock,
+  matchRelation,
+  splitInheritance,
+  stripChevrons
+} from './plantUmlLines.ts';
 
 export interface PlantUmlWarning {
   code: 'PLANTUML_UNSUPPORTED';
@@ -46,7 +57,8 @@ export interface FromPlantUmlResult {
 }
 
 /** Nom PlantUML : alias nu (lettres, chiffres, _ et .) ou
- * "entre guillemets". */
+ * "entre guillemets". Les lignes de relation, de note et de membre se
+ * lisent en temps linéaire (plantUmlLines.ts). */
 const NAME = '(?:"[^"]+"|[A-Za-z0-9_.]+)';
 
 const DECL_RE = new RegExp(
@@ -57,22 +69,11 @@ const DECL_RE = new RegExp(
   + '((?:\\s*<<[^>]*>>)*)'
   + '(?:\\s+#\\S+)?\\s*$', 'i');
 
-const REL_RE = new RegExp(
-  `^(${ NAME })\\s*(?:"([^"]*)"\\s*)?`
-  + '([<>|*o^#x+}{]*(?:[-.]|\\[[^\\]]*\\]|up|down|left|right|norank)+'
-  + '[<>|*o^#x+}{]*)'
-  + `\\s*(?:"([^"]*)"\\s*)?(${ NAME })`
-  + '\\s*(?::\\s*(.*))?$');
-
 const PACKAGE_RE = new RegExp(
   `^(?:package|namespace)\\s+(${ NAME })`
   + `(?:\\s+as\\s+(${ NAME }))?`
   + '(?:\\s*<<[^>]*>>)?(?:\\s+#\\S+)?\\s*\\{\\s*$', 'i');
 
-const NOTE_OF_RE =
-  /^note\s+(?:left|right|top|bottom)\s+of\s+(.+?)\s*:\s*(.*)$/i;
-const NOTE_OF_BLOCK_RE =
-  /^note\s+(?:left|right|top|bottom)\s+of\s+(.+?)\s*$/i;
 const NOTE_AS_RE = /^note\s+"([^"]*)"\s+as\s+\S+\s*$/i;
 const NOTE_AS_BLOCK_RE = /^note\s+as\s+\S+\s*$/i;
 
@@ -167,7 +168,7 @@ function memberLine(text: string, warn: (motif: string) => void): string {
     warn(`initialiseur « ${ rest.slice(equals) } » retiré`);
     rest = rest.slice(0, equals).trim();
   }
-  const throwsAt = rest.search(/\s+throws\s+/i);
+  const throwsAt = findThrows(rest);
   if (throwsAt !== -1) {
     warn(`« ${ rest.slice(throwsAt).trim() } » retiré`);
     rest = rest.slice(0, throwsAt).trim();
@@ -212,11 +213,11 @@ function memberLine(text: string, warn: (motif: string) => void): string {
     break;
   }
 
-  const method = rest.match(/^([^(]+?)\s*\(([^)]*)\)\s*(?::\s*(.+))?$/);
+  const method = matchMethod(rest);
   if (method !== null) {
     // type de retour : après « : », ou devant le nom (style Java)
-    let name = method[1].trim();
-    let returnType = method[3]?.trim() ?? null;
+    let name = method[0].trim();
+    let returnType = method[2]?.trim() ?? null;
     const words = name.split(/\s+/);
     if (words.length > 1) {
       name = words[words.length - 1];
@@ -228,12 +229,12 @@ function memberLine(text: string, warn: (motif: string) => void): string {
       ? ` ${ mermaidType(returnType) }`
       : '';
     return `${ visibility }${ name }(${
-      mermaidType(method[2].trim()) })${ classifier }${ type }`;
+      mermaidType(method[1].trim()) })${ classifier }${ type }`;
   }
-  const attribute = rest.match(/^(.+?)\s*:\s*(.+)$/);
+  const attribute = matchAttribute(rest);
   if (attribute !== null) {
-    return `${ visibility }${ mermaidType(attribute[2].trim()) } ${
-      attribute[1].trim() }${ classifier }`;
+    return `${ visibility }${ mermaidType(attribute[1].trim()) } ${
+      attribute[0].trim() }${ classifier }`;
   }
   return `${ visibility }${ mermaidType(rest.trim()) }${ classifier }`;
 }
@@ -244,7 +245,7 @@ function relationLabel(raw: string | undefined): string {
   if (raw === undefined) {
     return '';
   }
-  const label = raw.trim().replace(/^[<>]\s*|\s*[<>]$/g, '').trim();
+  const label = stripChevrons(raw.trim()).trim();
   return label === '' ? '' : ` : ${ label }`;
 }
 
@@ -292,7 +293,11 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
 
   const pad = () => packageOpen === null ? '  ' : '    ';
   const emitDecl = (lines: string[]) => {
-    root.push(...lines);
+    // une ligne à la fois : étaler des milliers de membres dans les
+    // arguments de push dépassait la pile
+    for (const line of lines) {
+      root.push(line);
+    }
   };
   /** Relations et notes : au fil de l'eau à la racine, reportées
    * après le bloc quand un namespace est ouvert. */
@@ -492,10 +497,10 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
       continue;
     }
 
-    const noteOf = trimmed.match(NOTE_OF_RE);
+    const noteOf = matchNoteOf(trimmed);
     if (noteOf !== null) {
-      emitFlow(`  note for ${ mermaidName(noteOf[1].trim()) } ${
-        quotedText(noteOf[2]) }`);
+      emitFlow(`  note for ${ mermaidName(noteOf[0].trim()) } ${
+        quotedText(noteOf[1]) }`);
       classSignals++;
       continue;
     }
@@ -505,10 +510,10 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
       classSignals++;
       continue;
     }
-    const noteOfBlock = trimmed.match(NOTE_OF_BLOCK_RE);
+    const noteOfBlock = matchNoteOfBlock(trimmed);
     if (noteOfBlock !== null) {
       noteBlock = {
-        target: mermaidName(noteOfBlock[1].trim()),
+        target: mermaidName(noteOfBlock.trim()),
         lines: [],
         line: lineNo
       };
@@ -526,12 +531,12 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
     if (/^(abstract|class|interface|enum|annotation)\b/i.test(trimmed)) {
       let working = trimmed;
       let brace: string | null = null;
-      const braceMatch = working.match(/\s*(\{\}?)\s*$/);
+      const braceMatch = matchFinalBrace(working);
       if (braceMatch !== null) {
-        brace = braceMatch[1];
+        brace = braceMatch.brace;
         working = working.slice(0, braceMatch.index).trimEnd();
       }
-      const parts = working.split(/\s+(extends|implements)\s+/i);
+      const parts = splitInheritance(working);
       const inheritsRaw: Array<{ arrow: string; parent: string }> = [];
       for (let k = 1; k + 1 < parts.length; k += 2) {
         const arrow = parts[k].toLowerCase() === 'extends'
@@ -583,28 +588,30 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
       }
     }
 
-    const relation = trimmed.match(REL_RE);
+    const relation = matchRelation(trimmed);
     if (relation !== null) {
-      const arrow = normalizeArrow(relation[3]);
+      const [ source, sourceCard, token, targetCard, target, text ] =
+        relation;
+      const arrow = normalizeArrow(token);
       if (arrow !== null) {
-        const from = mermaidName(relation[1]);
-        const to = mermaidName(relation[5]);
-        const cardFrom = relation[2] !== undefined
-          ? ` "${ relation[2] }"`
+        const from = mermaidName(source);
+        const to = mermaidName(target);
+        const cardFrom = sourceCard !== undefined
+          ? ` "${ sourceCard }"`
           : '';
-        const cardTo = relation[4] !== undefined
-          ? `"${ relation[4] }" `
+        const cardTo = targetCard !== undefined
+          ? `"${ targetCard }" `
           : '';
         emitFlow(`  ${ from }${ cardFrom } ${ arrow } ${ cardTo }${
-          to }${ relationLabel(relation[6]) }`);
+          to }${ relationLabel(text) }`);
         classSignals++;
         continue;
       }
-      if (/[{}]|\|\||>>/.test(relation[3])) {
+      if (/[{}]|\|\||>>/.test(token)) {
         // notation entité-relation (pattes IE) ou message de séquence
         foreignSignals++;
       }
-      warn(lineNo, `flèche non convertie : « ${ relation[3] } »`);
+      warn(lineNo, `flèche non convertie : « ${ token } »`);
       continue;
     }
 
@@ -636,10 +643,11 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
       { line: 1 });
   }
 
-  const out = [ 'classDiagram' ];
-  if (direction !== null) {
-    out.push(direction);
-  }
-  out.push(...root, ...deferred);
+  const out = [
+    'classDiagram',
+    ...(direction === null ? [] : [ direction ]),
+    ...root,
+    ...deferred
+  ];
   return { mermaid: out.join('\n') + '\n', warnings };
 }

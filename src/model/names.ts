@@ -13,6 +13,21 @@ export const NAME_PATTERNS: Record<Genre, RegExp> = {
   er: /^[A-Za-z0-9_-]+$/
 };
 
+/** Retire les `_` du début et de la fin. Sans expression : « _+$ »
+ * relisait chaque suite de `_` jusqu'au bout, en temps quadratique sur
+ * un nom fait de milliers de `_`. */
+function trimUnderscores(text: string): string {
+  let start = 0;
+  while (start < text.length && text[start] === '_') {
+    start++;
+  }
+  let end = text.length;
+  while (end > start && text[end - 1] === '_') {
+    end--;
+  }
+  return text.slice(start, end);
+}
+
 /** Convertit un texte libre en nom de boîte valide : chaque séquence
  * de caractères hors motif devient un `_`, bornes nettoyées ;
  * rien d'utilisable → null. */
@@ -20,7 +35,6 @@ export function sanitizeName(genre: Genre, raw: string): string | null {
   const invalid = genre === 'class'
     ? /[^A-Za-z0-9_.]+/g
     : /[^A-Za-z0-9_-]+/g;
-  const name = raw.trim().replace(invalid, '_')
-    .replace(/^_+/, '').replace(/_+$/, '');
+  const name = trimUnderscores(raw.trim().replace(invalid, '_'));
   return name === '' ? null : name;
 }
