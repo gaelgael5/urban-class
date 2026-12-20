@@ -4,6 +4,34 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [1.2.2] — 2026-12-20
+
+### Corrections
+
+- **Trois relations ou plus entre les deux mêmes boîtes** (ticket
+  a58bd4df) : leurs tracés passaient côte à côte, sans place pour les
+  libellés du milieu ; un libellé traversait le tracé voisin, un autre
+  recouvrait le marqueur d'extrémité. Désormais, dès qu'une de ces
+  relations a un libellé :
+  - chaque tracé a son propre couloir horizontal, et deux couloirs
+    voisins sont écartés de quoi poser un libellé entre eux ;
+  - entre une boîte et celle placée sous elle, les tracés font un Z
+    (points d'attache décalés de l'une à l'autre) dont le segment
+    horizontal porte le libellé ; entre deux boîtes d'une même
+    rangée, ils passent dessous, en U ;
+  - un couloir partagé avec d'autres relations (vers une autre boîte de
+    la rangée, ou vers la rangée suivante) est écarté de la même façon ;
+  - le placement automatique laisse la place de ces couloirs entre les
+    rangées (`autoLayout()` aussi) ; les couloirs restent assez loin
+    des boîtes pour que libellés et marqueurs ne se touchent pas.
+  - Des boîtes placées par l'annexe ne bougent jamais. Trop proches pour
+    loger les couloirs, leurs tracés restent droits : aucun libellé
+    n'en recouvre un autre, mais un libellé peut toucher un tracé.
+  - Une ou deux relations entre deux boîtes gardent leurs tracés et
+    leurs libellés.
+- Démo : l'exemple « Relations (auto) » montre trois relations entre
+  les deux mêmes boîtes.
+
 ## [1.2.1] — 2026-12-20
 
 Correctif de sécurité : un fichier PlantUML piégé ne bloque plus

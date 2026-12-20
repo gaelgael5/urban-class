@@ -20,6 +20,8 @@ classDiagram
   }
   Commande --> "1" Client : client
   Commande --> "0..1" Adresse : livraison
+  Commande --> Adresse : facturation
+  Commande --> Adresse : retour
   Commande --> "*" Ligne : lignes
   Element <|-- Ligne
   Categorie --> "0..1" Categorie : parent
