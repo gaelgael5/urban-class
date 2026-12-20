@@ -534,7 +534,8 @@ const PAGE = `
         <div class="actions">
           <span class="sep">Exemples :</span>
           <button data-exemple="classes" class="actif">Classes (commande)</button>
-          <button data-exemple="datasets">Datasets (ER)</button>
+          <button data-exemple="datasets"
+            title="Style des relations porté par l'annexe (items.<id>.style : couleur, trait, épaisseur) et légende (diagram.legende)">Datasets (ER)</button>
           <button data-exemple="heritage">Héritage (auto)</button>
           <button data-exemple="relations"
             title="Plusieurs relations d'une même classe, une relation réflexive, un titre long à côté de l'icône de référence">Relations (auto)</button>
@@ -572,7 +573,7 @@ const PAGE = `
           <button id="dl-puml"
             title="exportDiagram({ format: 'plantuml' }) — classes seulement">.puml</button>
           <button id="dl-svg"
-            title="exportDiagram({ format: 'svg' })">.svg</button>
+            title="exportDiagram({ format: 'svg' }) — boîtes par référence : contenu résolu compris">.svg</button>
           <button id="dl-png"
             title="exportDiagram({ format: 'png' }) — PNG ×2">.png</button>
         </div>

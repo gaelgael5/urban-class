@@ -4,6 +4,51 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [1.2.0] — 2026-12-20
+
+### Ajouts
+
+- **Style d'une relation porté par l'annexe** (ticket 5d462997,
+  demandé pour Ossie-studio) : `items.<id de relation>.style` donne à
+  une relation sa couleur, son trait et son épaisseur, pour
+  distinguer plusieurs natures de liens dans un même diagramme. Le
+  texte Mermaid ne change pas.
+  - `couleur` : un jeton du thème (`accent`, `muted`, `text`…, aussi
+    écrit `--urban-class-accent` ou `var(--urban-class-accent)`),
+    qui suit le thème, sombre compris ; ou une couleur CSS
+    (`#c0392b`, `rebeccapurple`, `hsl(…)`), sans `var()`.
+  - `trait` : `plein`, `tirets` ou `pointilles` ; `epaisseur` : de
+    0,5 à 6 px.
+  - Le style l'emporte sur le trait par défaut du genre et s'applique
+    aussi aux marqueurs (triangle, losange, flèche, pattes de
+    corbeau). Libellé et cardinalités gardent la couleur du texte.
+  - Une valeur invalide est ignorée : le trait par défaut reste.
+  - Lecture seule et exports (SVG, PNG, `toSvg`) dessinent le même
+    style.
+- **Légende** (facultative) : `diagram.legende`, une liste
+  `{ libelle, style }`, s'affiche dans un encadré en bas à gauche,
+  sous le diagramme, avec un échantillon de chaque trait. Elle est
+  aussi dans les exports.
+- Démo : l'exemple « Datasets (ER) » montre trois natures de liens et
+  leur légende.
+
+### Corrections
+
+- **Export des boîtes par référence** (ticket 3e20ee3d, demandé pour
+  Ossie-studio) : l'image exportée (`exportDiagram`, SVG et PNG) ne
+  montrait que le titre de ces boîtes, sans les attributs ou membres
+  venus de `schemaResolver` que le dessin affiche. Elle montre
+  maintenant le même contenu que le dessin.
+  - Un export demandé pendant la résolution l'attend, puis montre le
+    contenu arrivé.
+  - Une boîte dont la résolution a échoué sort avec son titre seul,
+    comme à l'écran.
+  - `exportSvg()` et `getDiagramSvg()` suivent la même règle.
+  - Les exports texte (Mermaid, PlantUML) ne changent pas : ils
+    reprennent le document, qui n'écrit jamais ce contenu.
+  - `exportDocument`, sans élément donc sans résolveur, ne change pas :
+    titres seuls.
+
 ## [1.1.2] — 2026-12-19
 
 Correctif de sécurité : une ligne piégée ne bloque plus la lecture.

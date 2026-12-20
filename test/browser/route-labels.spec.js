@@ -292,21 +292,42 @@ describe('plusieurs relations partant d\'une même boîte (a202bf58)', () => {
 
   it('une boîte d\'où ne part qu\'une relation garde son tracé',
     async () => {
+      // tracés d'avant 1.1.1, rapportés aux cadres des boîtes : la
+      // largeur d'une boîte dépend des polices de la machine
+      const centre = (box) => box.x + box.width / 2;
+      const bas = (box) => box.y + box.height;
+
       const simple = await monter('classDiagram\n  class A {\n    +int id\n'
         + '  }\n  class B\n  A --> "1" B : lien\n');
       const [ lien ] = relations(simple);
-      expect(lien.polyline).toBe('71,80 71,104 225,104 225,50');
-      expect([ lien.text.getAttribute('x'), lien.text.getAttribute('y'),
+      const { A, B } = boites(simple);
+      // du bas de A au bas de B, par un couloir sous les deux boîtes
+      const couloir = Math.max(bas(A), bas(B)) + 24;
+      expect(lien.polyline).toBe([
+        `${ centre(A) },${ bas(A) }`, `${ centre(A) },${ couloir }`,
+        `${ centre(B) },${ couloir }`, `${ centre(B) },${ bas(B) }`
+      ].join(' '));
+      // libellé au milieu de la longueur du tracé, au-dessus du couloir
+      const longueur = (couloir - bas(A)) + (centre(B) - centre(A))
+        + (couloir - bas(B));
+      expect([ Number(lien.text.getAttribute('x')),
+        Number(lien.text.getAttribute('y')),
         lien.text.getAttribute('text-anchor') ])
-        .toEqual([ '163', '100', 'middle' ]);
+        .toEqual([ centre(A) + longueur / 2 - (couloir - bas(A)),
+          couloir - 4, 'middle' ]);
 
       document.body.innerHTML = '';
       const er = await monter('erDiagram\n  CLIENT {\n    int id PK\n  }\n'
         + '  COMMANDE {\n    int id PK\n  }\n  CLIENT ||--o{ COMMANDE : passe\n');
       const [ passe ] = relations(er);
-      expect(passe.polyline).toBe('71,74 71,130');
-      expect([ passe.text.getAttribute('x'), passe.text.getAttribute('y') ])
-        .toEqual([ '71', '98' ]);
+      const { CLIENT, COMMANDE } = boites(er);
+      // tout droit, du milieu du bas de CLIENT au haut de COMMANDE
+      expect(centre(COMMANDE)).toBe(centre(CLIENT));
+      expect(passe.polyline).toBe(`${ centre(CLIENT) },${ bas(CLIENT) }`
+        + ` ${ centre(CLIENT) },${ COMMANDE.y }`);
+      expect([ Number(passe.text.getAttribute('x')),
+        Number(passe.text.getAttribute('y')) ])
+        .toEqual([ centre(CLIENT), (bas(CLIENT) + COMMANDE.y) / 2 - 4 ]);
     });
 
   it('les flèches d\'héritage vers une même classe gardent leur triangle'

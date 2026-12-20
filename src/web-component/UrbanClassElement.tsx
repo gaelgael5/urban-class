@@ -1384,6 +1384,9 @@ export class UrbanClassElement extends HTMLElement {
    * (tailles encore fausses), puis replacées une fois, à l'arrivée de
    * tout le contenu (tickets dbd2a7cc, fdad3b99). */
   #referencesPending = false;
+  /** Exports en attente de la fin de la résolution (ticket
+   * 3e20ee3d) : libérés dès que plus rien n'est attendu. */
+  #resolveWaiters: Array<() => void> = [];
   /** autoLayout() appelé pendant l'attente : appliqué à l'arrivée du
    * contenu, en une seule action (ids null : tout le diagramme). */
   #deferredLayout: { ids: string[] | null } | null = null;
@@ -1802,6 +1805,7 @@ export class UrbanClassElement extends HTMLElement {
     this.#referencesPending = false;
     const doc = this.#doc;
     if (doc === null) {
+      this.#releaseWaiters();
       return;
     }
     doc.forgetProvisionalPositions();
@@ -1814,6 +1818,7 @@ export class UrbanClassElement extends HTMLElement {
       } else if (hadContent || wasPending) {
         this.#render();
       }
+      this.#releaseWaiters();
       return;
     }
     const resolver = this.schemaResolver;
@@ -1844,6 +1849,7 @@ export class UrbanClassElement extends HTMLElement {
         this.#settleReferences();
       }
       this.#emitResolved(failed);
+      this.#releaseWaiters();
       return;
     }
     let waiting = marked.length;
@@ -1895,6 +1901,8 @@ export class UrbanClassElement extends HTMLElement {
    * pendant l'attente s'applique maintenant. */
   #settleReferences(): void {
     this.#referencesPending = false;
+    // les exports en attente reprennent après ce dessin (micro-tâche)
+    this.#releaseWaiters();
     this.#doc?.forgetProvisionalPositions();
     const deferred = this.#deferredLayout;
     this.#deferredLayout = null;
@@ -1909,6 +1917,29 @@ export class UrbanClassElement extends HTMLElement {
       }
     }
     this.#render();
+  }
+
+  /** Une promesse tenue quand plus aucune résolution n'est attendue
+   * (tout de suite s'il n'y en a pas) : un export demandé pendant la
+   * résolution montre le contenu qui arrive (ticket 3e20ee3d). */
+  #whenResolved(): Promise<void> {
+    if (!this.#referencesPending) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.#resolveWaiters.push(resolve);
+    });
+  }
+
+  #releaseWaiters(): void {
+    if (this.#referencesPending || this.#resolveWaiters.length === 0) {
+      return;
+    }
+    const waiters = this.#resolveWaiters;
+    this.#resolveWaiters = [];
+    for (const resolve of waiters) {
+      resolve();
+    }
   }
 
   /** Le modèle avec le contenu résolu des boîtes marquées — ce que
@@ -4102,8 +4133,9 @@ export class UrbanClassElement extends HTMLElement {
   /** SVG autonome du dessin, à 100 % (vignette : thème actif, repère
    * des lignes non interprétées compris). */
   async getDiagramSvg(): Promise<string> {
+    await this.#whenResolved();
     const layout = this.#layoutNow();
-    const model = this.#doc?.getModel() ?? null;
+    const model = this.#modelNow();
     if (layout === null || model === null) {
       throw new UrbanClassError(
         'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
@@ -4117,12 +4149,14 @@ export class UrbanClassElement extends HTMLElement {
    * cadre ni le thème par défaut de l'export standard (standard, §7 :
    * comportement distinct de exportDiagram). */
   async exportSvg(): Promise<string> {
+    await this.#whenResolved();
     const doc = this.#doc;
-    if (doc === null) {
+    const model = this.#modelNow();
+    if (doc === null || model === null) {
       throw new UrbanClassError(
         'UNSUPPORTED_DIAGRAM', 'aucun diagramme chargé');
     }
-    return svgDrawing(doc.getModel(), documentPositions(doc),
+    return svgDrawing(model, documentPositions(doc),
       resolvedPalette(this)).svg;
   }
 
@@ -4253,16 +4287,24 @@ export class UrbanClassElement extends HTMLElement {
    * import_export.standard) : produit du modèle, jamais du dessin
    * affiché — même résultat élément attaché ou non. */
   exportDiagram(request: ExportRequest): Promise<ExportResult> {
-    return runExport(this.#exportSource(), request, {
-      palette: resolvedPalette(this)
-    });
+    // les boîtes par référence : l'image montre leur contenu résolu,
+    // comme le dessin ; demandé pendant la résolution, l'export
+    // l'attend (ticket 3e20ee3d)
+    return this.#whenResolved().then(() =>
+      runExport(this.#exportSource(), request, {
+        palette: resolvedPalette(this)
+      }));
   }
 
   /** La source de l'export standard : le document, ou pourquoi il
    * n'y en a pas. */
   #exportSource(): ExportSource {
     if (this.#doc !== null) {
-      return { kind: 'document', doc: this.#doc };
+      return {
+        kind: 'document',
+        doc: this.#doc,
+        drawn: this.#modelNow() ?? undefined
+      };
     }
     if (this.#hasSource && this.#sourceError !== null) {
       return {
