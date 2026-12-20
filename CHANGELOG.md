@@ -32,6 +32,23 @@ une rupture du contrat est une version majeure).
 - Démo : l'exemple « Datasets (ER) » montre trois natures de liens et
   leur légende.
 
+### Corrections
+
+- **Export des boîtes par référence** (ticket 3e20ee3d, demandé pour
+  Ossie-studio) : l'image exportée (`exportDiagram`, SVG et PNG) ne
+  montrait que le titre de ces boîtes, sans les attributs ou membres
+  venus de `schemaResolver` que le dessin affiche. Elle montre
+  maintenant le même contenu que le dessin.
+  - Un export demandé pendant la résolution l'attend, puis montre le
+    contenu arrivé.
+  - Une boîte dont la résolution a échoué sort avec son titre seul,
+    comme à l'écran.
+  - `exportSvg()` et `getDiagramSvg()` suivent la même règle.
+  - Les exports texte (Mermaid, PlantUML) ne changent pas : ils
+    reprennent le document, qui n'écrit jamais ce contenu.
+  - `exportDocument`, sans élément donc sans résolveur, ne change pas :
+    titres seuls.
+
 ## [1.1.2] — 2026-12-19
 
 Correctif de sécurité : une ligne piégée ne bloque plus la lecture.

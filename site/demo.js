@@ -573,7 +573,7 @@ const PAGE = `
           <button id="dl-puml"
             title="exportDiagram({ format: 'plantuml' }) — classes seulement">.puml</button>
           <button id="dl-svg"
-            title="exportDiagram({ format: 'svg' })">.svg</button>
+            title="exportDiagram({ format: 'svg' }) — boîtes par référence : contenu résolu compris">.svg</button>
           <button id="dl-png"
             title="exportDiagram({ format: 'png' }) — PNG ×2">.png</button>
         </div>
