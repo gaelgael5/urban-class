@@ -4,7 +4,7 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
-## [Non publié]
+## [1.2.2] — 2026-12-20
 
 ### Corrections
 
@@ -31,6 +31,38 @@ une rupture du contrat est une version majeure).
     leurs libellés.
 - Démo : l'exemple « Relations (auto) » montre trois relations entre
   les deux mêmes boîtes.
+
+## [1.2.1] — 2026-12-20
+
+Correctif de sécurité : un fichier PlantUML piégé ne bloque plus
+l'import. Aucun changement de contrat.
+
+### Corrections
+
+- **Import PlantUML en temps linéaire** (`fromPlantUml`) : les
+  lignes de relation, de note, de membre (méthode, `throws`,
+  attribut), de déclaration de classe (héritage, accolade finale) et
+  les libellés de relation se lisent en un seul passage. Jusqu'ici,
+  une longue suite de points, de blancs ou de caractères de flèche
+  dans l'une de ces lignes (par exemple `A`, quelques milliers de
+  points, puis `!`) bloquait la conversion plusieurs minutes. Un hôte
+  qui convertit des fichiers venus d'ailleurs, à l'affichage d'un
+  dépôt par exemple, pouvait ainsi être bloqué par un seul fichier.
+  Une ligne de 200 000 caractères se convertit maintenant en moins
+  d'une seconde.
+  - La grammaire ne change pas. Les anciennes expressions restent
+    dans les tests comme référence
+    (`test/browser/plantuml-linear.spec.js`). La nouvelle lecture
+    rend les mêmes résultats qu'elles sur toutes les lignes courtes
+    d'un alphabet piégeux et sur des lignes tirées au hasard.
+- **Noms faits de `_`** : le nettoyage d'un nom de boîte
+  (`sanitizeName`, utilisé aussi par l'import) retire les `_` des
+  bords sans expression. Sur un nom fait de milliers de `_`, son
+  coût croissait avec le carré de la longueur.
+- **Gros fichiers** : un fichier de quelques centaines de milliers
+  de membres, de relations, de notes ou d'héritages faisait échouer
+  la conversion faute de pile. 100 000 lignes se convertissent
+  maintenant en quelques secondes au plus.
 
 ## [1.2.0] — 2026-12-20
 
