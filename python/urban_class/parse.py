@@ -28,7 +28,7 @@ régénéré pour la seconde occurrence, comme côté TypeScript.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 __all__ = ["UrbanClassError", "parse"]
 
@@ -101,7 +101,8 @@ def _generate_id(kind: str, seen: set[str], seed: str) -> str:
 
 
 # ---------------------------------------------------------------------
-# Grammaire (src/model/parse.ts — mêmes expressions, même ordre)
+# Grammaire (src/model/parse.ts et src/model/lines.ts — mêmes
+# expressions, même ordre)
 # ---------------------------------------------------------------------
 
 _CLASS_HEADER_RE = re.compile(r"^\s*classDiagram(-v2)?\s*$")
@@ -112,26 +113,38 @@ _ID_COMMENT_RE = re.compile(r"^(\s*)%%\s*@(\S+)\s*$")
 _DIRECTION_RE = re.compile(r"^(\s*)direction\s+(TB|BT|LR|RL)\s*$")
 _CLOSE_RE = re.compile(r"^\s*\}\s*$")
 
+# Temps linéaire : aucune expression ne laisse deux répétitions se
+# disputer les mêmes caractères (un « \s*(.*?)\s*$ » relit les
+# blancs à chaque essai, en temps quadratique ou cubique sur une
+# longue ligne). Le texte libre est lu entier puis rogné de ses
+# blancs (``strip``) ; ``tests/test_parse_linear.py`` vérifie que ces
+# lectures rendent exactement ce que rendaient les anciennes
+# expressions.
+
 _CLASS_DECL_RE = re.compile(
     r'^(\s*)class\s+([A-Za-z0-9_.]+)(~[^~]*~)?'
-    r'(\s*\[\s*"([^"]*)"\s*\])?\s*(\{)?\s*$')
-_ANNOTATION_RE = re.compile(r"^(\s*)<<\s*([^>]*?)\s*>>\s*$")
+    r'(\s*\[\s*"([^"]*)"\s*\])?\s*(?:(\{)\s*)?$')
+# valeur de l'annotation : groupe 2 rogné
+_ANNOTATION_RE = re.compile(r"^(\s*)<<([^>]*)>>\s*$")
 _ANNOTATION_LINE_RE = re.compile(
-    r"^(\s*)<<\s*([^>]*?)\s*>>\s+([A-Za-z0-9_.]+)\s*$")
-_MEMBER_LINE_RE = re.compile(r"^(\s*)([A-Za-z0-9_.]+)\s*:\s*(.*?)\s*$")
+    r"^(\s*)<<([^>]*)>>\s+([A-Za-z0-9_.]+)\s*$")
+# texte du membre : groupe 3 rogné
+_MEMBER_LINE_RE = re.compile(r"^(\s*)([A-Za-z0-9_.]+)\s*:(.*)$")
 _NOTE_FOR_RE = re.compile(
     r'^(\s*)note\s+for\s+([A-Za-z0-9_.]+)\s+"([^"]*)"\s*$')
 _NOTE_RE = re.compile(r'^(\s*)note\s+"([^"]*)"\s*$')
 _NAMESPACE_RE = re.compile(r"^(\s*)namespace\s+([A-Za-z0-9_.]+)\s*\{\s*$")
 
-_CLASS_RELATION_RE = re.compile(
-    r'^(\s*)([A-Za-z0-9_.]+)'
+# Relation : le nom de gauche, puis le reste de la ligne à partir de
+# sa fin (voir _match_class_relation).
+_RELATION_LEFT_RE = re.compile(r"(\s*)([A-Za-z0-9_.]+)")
+_RELATION_REST_RE = re.compile(
     r'(?:\s+"([^"]*)")?'
     r'\s*(<\|--|<\|\.\.|\*--|o--|<--|<\.\.'
     r'|--\|>|\.\.\|>|--\*|--o|-->|\.\.>|--|\.\.)\s*'
     r'(?:"([^"]*)"\s+)?'
     r'([A-Za-z0-9_.]+)'
-    r'(?:\s*:\s*(.*?))?\s*$')
+    r'(?:\s*:(.*))?\s*$')
 
 # type canonique et sens de chaque token (src/model/parse.ts,
 # CLASS_ARROWS) — from_left : « from » est l'extrémité gauche du texte
@@ -152,13 +165,16 @@ _CLASS_ARROWS: dict[str, tuple[str, bool]] = {
     "..": ("link-dashed", True),
 }
 
+# libellé nu : groupe 4 rogné (à l'appel)
 _ENTITY_RE = re.compile(
     r'^(\s*)([A-Za-z0-9_-]+)'
-    r'(?:\s*\[\s*(?:"([^"]*)"|([^\]"]*?))\s*\])?\s*(\{)?\s*$')
+    r'(?:\s*\[(?:\s*"([^"]*)"\s*|([^\]"]*))\])?\s*(?:(\{)\s*)?$')
+# le nom va jusqu'au bout de ses caractères : une clé collée au nom
+# (« idPK ») reste dans le nom, comme avant, sans essayer chaque coupe
 _ATTRIBUTE_RE = re.compile(
     r'^(\s*)([A-Za-z0-9_~()\[\]]+)'
-    r'\s+([A-Za-z0-9_-]+)'
-    r'((?:\s*,?\s*(?:PK|FK|UK))*)'
+    r'\s+([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])'
+    r'((?:\s*(?:,\s*)?(?:PK|FK|UK))*)'
     r'(?:\s+"([^"]*)")?\s*$')
 
 _ER_LEFT_CARD = {
@@ -216,6 +232,47 @@ _UNKNOWN_PREFIX_RE = re.compile(
 
 def _strip_cr(raw: str) -> str:
     return raw[:-1] if raw.endswith("\r") else raw
+
+
+class _Relation(NamedTuple):
+    indent: str
+    left: str
+    left_card: str | None
+    arrow: str
+    right_card: str | None
+    right: str
+    label: str | None
+
+
+def _match_class_relation(line: str) -> _Relation | None:
+    """Relation genre class, en temps linéaire, avec exactement le
+    résultat de l'ancienne expression d'une seule pièce.
+
+    L'ancienne expression essayait chaque fin possible du nom de
+    gauche, de la plus longue à la plus courte, et relisait la suite
+    de la ligne à chaque essai : quadratique sur un nom fait de
+    points (« A....... »), puisque « .. » est aussi un lien. Seules
+    quatre fins peuvent réussir : la fin du nom, un caractère avant
+    (« o-- »), deux avant (« ..> », « ..|> », « .. ») et le dernier
+    « .. » plus à gauche, dans le nom. Pour ce dernier, la suite ne
+    dépend que du texte après le nom : les « .. » plus à gauche
+    échoueraient de la même façon."""
+    head = _RELATION_LEFT_RE.match(line)
+    if head is None:
+        return None
+    start, end = head.span(2)
+    stops = [stop for stop in (end, end - 1, end - 2) if stop > start]
+    inner = line.rfind("..", start + 1, end - 1)
+    if inner >= 0:
+        stops.append(inner)
+    for stop in stops:
+        rest = _RELATION_REST_RE.match(line, stop)
+        if rest is not None:
+            return _Relation(
+                head.group(1), line[start:stop], rest.group(1),
+                rest.group(2), rest.group(3), rest.group(4),
+                None if rest.group(5) is None else rest.group(5).strip())
+    return None
 
 
 # ---------------------------------------------------------------------
@@ -341,8 +398,10 @@ def _parse_class_body(lines: list[str], first_line_number: int,
                 return
             annotation = _ANNOTATION_RE.match(line)
             if annotation is not None:
-                decl["children"].append(
-                    {"kind": "annotation", "value": annotation.group(2)})
+                decl["children"].append({
+                    "kind": "annotation",
+                    "value": annotation.group(2).strip(),
+                })
                 continue
             if _BLANK_RE.match(line) or _COMMENT_RE.match(line):
                 continue
@@ -420,11 +479,11 @@ def _parse_class_body(lines: list[str], first_line_number: int,
             container.append(node)
             return
 
-        relation = _CLASS_RELATION_RE.match(line)
+        relation = _match_class_relation(line)
         if relation is not None:
-            arrow_type, from_left = _CLASS_ARROWS[relation.group(4)]
-            left = relation.group(2)
-            right = relation.group(6)
+            arrow_type, from_left = _CLASS_ARROWS[relation.arrow]
+            left = relation.left
+            right = relation.right
             seed = f"{line_number}:{line.strip()}"
             item_id = _take_id_tag(pending, "relation", seen, seed)
             container.append({
@@ -435,9 +494,9 @@ def _parse_class_body(lines: list[str], first_line_number: int,
                 "type": arrow_type,
                 "from": left if from_left else right,
                 "to": right if from_left else left,
-                "left_card": relation.group(3),
-                "right_card": relation.group(5),
-                "label": relation.group(7) or "",
+                "left_card": relation.left_card,
+                "right_card": relation.right_card,
+                "label": relation.label or "",
             })
             return
 
@@ -469,7 +528,7 @@ def _parse_class_body(lines: list[str], first_line_number: int,
             _flush_pending(pending)
             container.append({
                 "kind": "annotationline",
-                "value": annotation_line.group(2),
+                "value": annotation_line.group(2).strip(),
                 "target": annotation_line.group(3),
             })
             return
@@ -480,7 +539,7 @@ def _parse_class_body(lines: list[str], first_line_number: int,
             container.append({
                 "kind": "memberline",
                 "target": member_line.group(2),
-                "text": member_line.group(3),
+                "text": member_line.group(3).strip(),
             })
             return
 

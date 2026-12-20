@@ -17,6 +17,15 @@
  */
 
 import { generateId, ID_COMMENT_RE } from './ids.ts';
+import {
+  ANNOTATION_LINE_RE,
+  ANNOTATION_RE,
+  ATTRIBUTE_RE,
+  CLASS_DECL_RE,
+  ENTITY_RE,
+  matchClassRelation,
+  MEMBER_LINE_RE
+} from './lines.ts';
 import type { ErCardinality, Genre } from '../contract/types.ts';
 
 /** Identifiant d'un élément : la ligne d'origine si elle existe. */
@@ -251,44 +260,12 @@ const BLANK_RE = /^\s*$/;
 const DIRECTION_RE = /^(\s*)direction\s+(TB|BT|LR|RL)\s*$/;
 const CLOSE_RE = /^\s*\}\s*$/;
 
-/** `class X`, `class X["Libellé"]`, `class X~T~`, avec `{` final. */
-const CLASS_DECL_RE =
-  /^(\s*)class\s+([A-Za-z0-9_.]+)(~[^~]*~)?(\s*\[\s*"([^"]*)"\s*\])?\s*(\{)?\s*$/;
-
-/** `<<interface>>` seul (dans un bloc). */
-const ANNOTATION_RE = /^(\s*)<<\s*([^>]*?)\s*>>\s*$/;
-
-/** `<<interface>> X` (hors bloc). */
-const ANNOTATION_LINE_RE =
-  /^(\s*)<<\s*([^>]*?)\s*>>\s+([A-Za-z0-9_.]+)\s*$/;
-
-/** `X : +String nom` — membre sur une ligne. */
-const MEMBER_LINE_RE = /^(\s*)([A-Za-z0-9_.]+)\s*:\s*(.*?)\s*$/;
-
 /** `note for X "…"` puis `note "…"`. */
 const NOTE_FOR_RE = /^(\s*)note\s+for\s+([A-Za-z0-9_.]+)\s+"([^"]*)"\s*$/;
 const NOTE_RE = /^(\s*)note\s+"([^"]*)"\s*$/;
 
 /** `namespace N {`. */
 const NAMESPACE_RE = /^(\s*)namespace\s+([A-Za-z0-9_.]+)\s*\{\s*$/;
-
-/**
- * Relation genre class :
- * `A "1" <token> "0..*" B : libellé` — le token décide du type.
- * Tokens reconnus (contrat, modele.Relation.type_class) :
- * marqueur à gauche (`<|--`, `<|..`, `*--`, `o--`, `<--`, `<..`) ou
- * à droite (`--|>`, `..|>`, `--*`, `--o`, `-->`, `..>`), lien nu
- * (`--`, `..`).
- */
-const CLASS_RELATION_RE = new RegExp(
-  '^(\\s*)([A-Za-z0-9_.]+)' // indent, gauche
-  + '(?:\\s+"([^"]*)")?' // cardinalité gauche
-  + '\\s*(<\\|--|<\\|\\.\\.|\\*--|o--|<--|<\\.\\.'
-  + '|--\\|>|\\.\\.\\|>|--\\*|--o|-->|\\.\\.>|--|\\.\\.)\\s*'
-  + '(?:"([^"]*)"\\s+)?' // cardinalité droite
-  + '([A-Za-z0-9_.]+)' // droite
-  + '(?:\\s*:\\s*(.*?))?\\s*$' // libellé
-);
 
 /** Type et sens d'un token de relation class. `fromLeft` : `from`
  * est l'extrémité gauche du texte. L'orientation canonique du
@@ -316,18 +293,6 @@ const CLASS_ARROWS: Record<
   '--': { type: 'link', fromLeft: true },
   '..': { type: 'link-dashed', fromLeft: true }
 };
-
-/** Entité : `CLIENT`, `c["Client"]`, `p[Person]`, avec `{` final. */
-const ENTITY_RE =
-  /^(\s*)([A-Za-z0-9_-]+)(?:\s*\[\s*(?:"([^"]*)"|([^\]"]*?))\s*\])?\s*(\{)?\s*$/;
-
-/** Attribut d'entité : `type nom PK, FK "commentaire"`. */
-const ATTRIBUTE_RE = new RegExp(
-  '^(\\s*)([A-Za-z0-9_~()\\[\\]]+)' // type
-  + '\\s+([A-Za-z0-9_-]+)' // nom
-  + '((?:\\s*,?\\s*(?:PK|FK|UK))*)' // clés
-  + '(?:\\s+"([^"]*)")?\\s*$' // commentaire
-);
 
 /** Un attribut d'entité saisi seul (`string id PK "commentaire"`),
  * selon la même règle que le parseur ; null s'il n'en est pas un. */
@@ -559,7 +524,7 @@ function parseClassBody(
       const annotation = ANNOTATION_RE.exec(line);
       if (annotation !== null) {
         decl.children.push({
-          kind: 'annotation', raw, value: annotation[2]
+          kind: 'annotation', raw, value: annotation[2].trim()
         });
         continue;
       }
@@ -680,28 +645,28 @@ function parseClassBody(
       return null;
     }
 
-    const relation = CLASS_RELATION_RE.exec(line);
+    const relation = matchClassRelation(line);
     if (relation !== null) {
-      const arrowInfo = CLASS_ARROWS[relation[4]];
-      const left = relation[2];
-      const right = relation[6];
+      const arrowInfo = CLASS_ARROWS[relation.arrow];
+      const left = relation.left;
+      const right = relation.right;
       const seed = `${ lineNumber }:${ line.trim() }`;
       const idTag = takeIdTag(
         pending, 'relation', seenIds, seed, lineNumber, warnings);
       container.push({
         kind: 'relation',
         raw,
-        indent: relation[1],
+        indent: relation.indent,
         idTag,
         left,
         right,
-        arrow: relation[4],
+        arrow: relation.arrow,
         type: arrowInfo.type,
         from: arrowInfo.fromLeft ? left : right,
         to: arrowInfo.fromLeft ? right : left,
-        leftCard: relation[3] ?? null,
-        rightCard: relation[5] ?? null,
-        label: relation[7] ?? '',
+        leftCard: relation.leftCard,
+        rightCard: relation.rightCard,
+        label: relation.label ?? '',
         dirty: false
       });
       return null;
@@ -746,7 +711,7 @@ function parseClassBody(
       container.push({
         kind: 'annotationline',
         raw,
-        value: annotationLine[2],
+        value: annotationLine[2].trim(),
         target: annotationLine[3]
       });
       return null;
@@ -760,7 +725,7 @@ function parseClassBody(
         raw,
         indent: memberLine[1],
         target: memberLine[2],
-        text: memberLine[3],
+        text: memberLine[3].trim(),
         dirty: false
       });
       return null;
