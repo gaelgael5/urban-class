@@ -25,6 +25,7 @@ import {
 import { documentPositions, svgDrawing } from '../convert/toSvg.ts';
 import { ExportError, UrbanClassError } from '../errors.ts';
 import { UrbanClassDocument } from '../model/document.ts';
+import { excerpt } from '../model/excerpt.ts';
 import { normalizeExtend } from '../model/extend.ts';
 import { parseDiagram } from '../model/parse.ts';
 import { DEFAULTS, type Palette } from '../render/palette.ts';
@@ -240,7 +241,7 @@ export async function runExport(source: ExportSource, request: unknown,
       for (const line of unknown) {
         warnings.push({ code: 'EXPORT_LINE_SKIPPED',
           message: `ligne non interprétée, absente du dessin : « ${
-            line } »` });
+            excerpt(line) } »` });
       }
       if (unknown.length > 0) {
         skipped.line = unknown.length;
@@ -288,7 +289,7 @@ export async function runExport(source: ExportSource, request: unknown,
       for (const line of report.skippedLines) {
         warnings.push({ code: 'EXPORT_LINE_SKIPPED',
           message: `ligne non convertie, gardée en commentaire : « ${
-            line } »` });
+            excerpt(line) } »` });
       }
       if (report.skippedLines.length > 0) {
         skipped.line = report.skippedLines.length;

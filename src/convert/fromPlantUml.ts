@@ -32,6 +32,7 @@
  */
 
 import { UrbanClassError } from '../errors.ts';
+import { excerpt } from '../model/excerpt.ts';
 import { sanitizeName } from '../model/names.ts';
 import {
   findThrows,
@@ -165,12 +166,12 @@ function memberLine(text: string, warn: (motif: string) => void): string {
   const equals = rest.indexOf('=');
   const paren = rest.indexOf('(');
   if (equals !== -1 && (paren === -1 || equals < paren)) {
-    warn(`initialiseur « ${ rest.slice(equals) } » retiré`);
+    warn(`initialiseur « ${ excerpt(rest.slice(equals)) } » retiré`);
     rest = rest.slice(0, equals).trim();
   }
   const throwsAt = findThrows(rest);
   if (throwsAt !== -1) {
-    warn(`« ${ rest.slice(throwsAt).trim() } » retiré`);
+    warn(`« ${ excerpt(rest.slice(throwsAt).trim()) } » retiré`);
     rest = rest.slice(0, throwsAt).trim();
   }
 
@@ -339,7 +340,8 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
         annotation = stereotype;
       } else {
         warn(decl.line,
-          `stéréotype « ${ stereotype } » en plus de « ${ annotation } »,`
+          `stéréotype « ${ excerpt(stereotype) } » en plus de « ${
+            excerpt(annotation) } »,`
           + ' une seule annotation par classe en Mermaid');
       }
     }
@@ -401,7 +403,7 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
         continue;
       }
       if (/^[-=._]{2}/.test(trimmed)) {
-        warn(lineNo, `séparateur de compartiments « ${ trimmed } »`);
+        warn(lineNo, `séparateur de compartiments « ${ excerpt(trimmed) } »`);
         continue;
       }
       if (trimmed.startsWith("'")) {
@@ -441,7 +443,7 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
     if (FOREIGN_RE.test(trimmed)) {
       foreignSignals++;
       warn(lineNo, `construction d'un autre genre de diagramme : « ${
-        trimmed.split(/\s/)[0] } »`);
+        excerpt(trimmed.split(/\s/)[0]) } »`);
       if (/\{\s*$/.test(trimmed)) {
         skipDepth = 1;
       }
@@ -611,11 +613,11 @@ export function fromPlantUml(text: string): FromPlantUmlResult {
         // notation entité-relation (pattes IE) ou message de séquence
         foreignSignals++;
       }
-      warn(lineNo, `flèche non convertie : « ${ token } »`);
+      warn(lineNo, `flèche non convertie : « ${ excerpt(token) } »`);
       continue;
     }
 
-    warn(lineNo, `construction non reconnue : « ${ trimmed } »`);
+    warn(lineNo, `construction non reconnue : « ${ excerpt(trimmed) } »`);
   }
 
   if (noteBlock !== null) {
