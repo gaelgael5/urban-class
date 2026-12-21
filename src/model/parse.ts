@@ -16,6 +16,7 @@
  * qu'à la première modification (document.ts).
  */
 
+import { excerpt } from './excerpt.ts';
 import { generateId, ID_COMMENT_RE } from './ids.ts';
 import {
   ANNOTATION_LINE_RE,
@@ -479,7 +480,7 @@ function takeIdTag(
       const regenerated = generateId(kind, seen, seed);
       warnings.push({
         code: 'DUPLICATE_ID',
-        message: `identifiant « ${ id } » en double : régénéré en «`
+        message: `identifiant « ${ excerpt(id) } » en double : régénéré en «`
           + ` ${ regenerated } »`,
         id: regenerated,
         line
@@ -543,7 +544,7 @@ function parseClassBody(
     }
     return {
       code: 'PARSE_ERROR',
-      message: `bloc « class ${ decl.name } { » jamais refermé`,
+      message: `bloc « class ${ excerpt(decl.name) } { » jamais refermé`,
       line: firstLineNumber + index - 1
     };
   };
@@ -615,7 +616,7 @@ function parseClassBody(
       }
       return {
         code: 'PARSE_ERROR',
-        message: `bloc « namespace ${ node.name } { » jamais refermé`,
+        message: `bloc « namespace ${ excerpt(node.name) } { » jamais refermé`,
         line: lineNumber
       };
     }
@@ -795,7 +796,7 @@ function parseErBody(
     }
     return {
       code: 'PARSE_ERROR',
-      message: `bloc « ${ entity.name } { » jamais refermé`,
+      message: `bloc « ${ excerpt(entity.name) } { » jamais refermé`,
       line: firstLineNumber + index - 1
     };
   };
