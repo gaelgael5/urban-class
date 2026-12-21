@@ -25,6 +25,7 @@ import type {
   Relation
 } from '../contract/types.ts';
 import { UrbanClassError } from '../errors.ts';
+import { excerpt } from './excerpt.ts';
 import { cloneExtend, emptyExtend, mergeEntry } from './extend.ts';
 import { generateId } from './ids.ts';
 import { NAME_PATTERNS } from './names.ts';
@@ -1681,7 +1682,8 @@ export class UrbanClassDocument {
     if (line !== null) {
       throw new UrbanClassError(
         'RENAME_BLOCKED',
-        `une ligne non comprise cite ${ oldId } : « ${ line.trim() } »`,
+        `une ligne non comprise cite ${ oldId } : « ${
+          excerpt(line.trim()) } »`,
         { id: oldId });
     }
 

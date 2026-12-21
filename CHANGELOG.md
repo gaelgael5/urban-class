@@ -4,6 +4,26 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [1.2.3] — 2026-12-21
+
+### Corrections
+
+- **Citation bornée dans les messages** : un avertissement qui cite un
+  texte venu du fichier (ligne PlantUML non reconnue, flèche non
+  convertie, ligne gardée en commentaire ou absente du dessin à
+  l'export, nom d'un bloc jamais refermé…) n'en garde plus que les
+  120 premiers caractères, suivis de « … » quand le texte a été coupé.
+  Une ligne de 200 000 caractères sans espace donnait jusqu'ici un
+  message aussi long, illisible, qui élargissait la page de l'hôte
+  qui l'affiche.
+  - Un texte plus court que la borne donne exactement le même message
+    qu'avant ; la coupe ne sépare jamais un caractère hors du plan de
+    base (emoji).
+  - Seul le message est coupé : à l'export, la ligne gardée en
+    commentaire reste entière dans le fichier produit.
+  - Codes et forme des avertissements inchangés : aucun changement de
+    contrat.
+
 ## [1.2.2] — 2026-12-20
 
 ### Corrections
