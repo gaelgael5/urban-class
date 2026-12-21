@@ -4,6 +4,30 @@ Toutes les évolutions notables de ce dépôt, les plus récentes en
 premier. Le composant suit le contrat `docs/contrat.yaml` (semver :
 une rupture du contrat est une version majeure).
 
+## [Non publié]
+
+### Corrections
+
+- **Cardinalités de relations voisines** (ticket ec74ab86, genre
+  class) : quand plusieurs relations quittent le même côté d'une
+  boîte (deux relations entre les deux mêmes boîtes, ou une boîte
+  reliée à plusieurs autres de la même rangée), leurs points d'attache
+  étaient à 16 px les uns des autres. Une cardinalité de quatre
+  caractères (« 0..1 », « 0..* ») recouvrait la cardinalité voisine, et
+  le tracé voisin la traversait ; une cardinalité « 1 » était plus près
+  du tracé voisin que du sien. Désormais :
+  - les points d'attache s'écartent juste assez pour que chaque
+    cardinalité tienne entre son tracé et le tracé voisin, plus près du
+    sien, sans toucher la cardinalité ni le marqueur voisins ;
+  - sans cardinalité, l'écart reste de 16 px ; une relation seule sur
+    son côté de boîte garde ses cardinalités au même endroit ; le genre
+    er ne change pas ;
+  - un côté de boîte trop court resserre les points d'attache, sans
+    déplacer de boîte ni écrire dans l'annexe ;
+  - l'export SVG place les cardinalités comme le dessin.
+- Démo : dans l'exemple « Relations (auto) », les trois relations entre
+  Commande et Adresse portent chacune la cardinalité « 0..1 ».
+
 ## [1.2.2] — 2026-12-20
 
 ### Corrections
